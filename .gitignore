@@ -1,3 +1,29 @@
-/target
-/shots
+# --- Rust-Build (wird beim Bauen neu erzeugt) ---
+/target/
+**/*.rs.bk
+
+# --- Testdateien und Bildschirmfotos aus Craft Anything ---
+/shots/
+/checks/
+*.png.tmp
+
+# --- Arbeitsdateien von Craft Anything (falls mitkopiert) ---
+/capture/
+/reference/
+/inbox/
+/investigation.cany/
+craft.json
+feed.json
+build-activity.log
+.claude/
+CLAUDE.md
+
+# --- System- und Editor-Dateien ---
 .DS_Store
+._*
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~

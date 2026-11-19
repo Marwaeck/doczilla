@@ -35,7 +35,7 @@ Der Suchindex und die Einstellungen liegen im Benutzer-Datenordner (`~/Library/A
 
 ## Auf GitHub hochladen
 
-Doppelklick auf `github-hochladen.command`: Beim ersten Mal wird das Repo `doczilla` (privat) angelegt, danach wird jeweils der neueste Stand hochgeladen. Voraussetzung: das GitHub-Programm `gh` (`brew install gh`).
+Doppelklick auf `github-hochladen.command`: Beim ersten Mal wird das Repo `doczilla` (privat) angelegt, danach wird jeweils der neueste Stand hochgeladen. Zum Schluss legt das Skript eine Arbeitskopie unter `~/Documents/GitRepos/doczilla` an (oder aktualisiert sie) – dort kannst du weiterarbeiten. Voraussetzung: das GitHub-Programm `gh` (`brew install gh`).
 
 ## Technik
 
