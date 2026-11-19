@@ -39,6 +39,15 @@ pub fn fmt_date(ts: i64) -> String {
         .unwrap_or_else(|| "–".into())
 }
 
+pub fn fmt_day(ts: i64) -> String {
+    if ts <= 0 {
+        return "–".into();
+    }
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string())
+        .unwrap_or_else(|| "–".into())
+}
+
 /// Shortens a path for display: the home folder becomes "~".
 pub fn nice_path(p: &str) -> String {
     if let Some(home) = dirs::home_dir() {

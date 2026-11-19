@@ -1,5 +1,4 @@
-//! A plain, classic desktop look: light surfaces, a grey source list,
-//! a table with columns, small corner radii and a calm green for selection.
+//! The "zilla" look: deep night-green background with a bright monster-green accent.
 
 use eframe::egui::{
     self, epaint::CornerRadius, Color32, FontData, FontDefinitions, FontFamily, FontId,
@@ -9,39 +8,35 @@ use std::sync::Arc;
 
 use crate::model::Kind;
 
-pub const BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
-pub const SIDEBAR: Color32 = Color32::from_rgb(0xEC, 0xEE, 0xEC);
-pub const TOOLBAR: Color32 = Color32::from_rgb(0xF6, 0xF7, 0xF6);
-pub const STATUSBAR: Color32 = Color32::from_rgb(0xEE, 0xF0, 0xEE);
-pub const HEADER: Color32 = Color32::from_rgb(0xF4, 0xF5, 0xF4);
-pub const ZEBRA: Color32 = Color32::from_rgb(0xF7, 0xF8, 0xF7);
-pub const HOVER: Color32 = Color32::from_rgb(0xEE, 0xF2, 0xEF);
-pub const SEL: Color32 = Color32::from_rgb(0xCD, 0xE4, 0xD5);
-pub const SIDEBAR_SEL: Color32 = Color32::from_rgb(0xD3, 0xD9, 0xD5);
-pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xD8, 0xD6);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(0xB9, 0xBE, 0xBB);
-pub const ACCENT: Color32 = Color32::from_rgb(0x2E, 0x7D, 0x4F);
-pub const ON_ACCENT: Color32 = Color32::WHITE;
-pub const TEXT: Color32 = Color32::from_rgb(0x1E, 0x21, 0x1F);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0x44, 0x49, 0x46);
-pub const WEAK: Color32 = Color32::from_rgb(0x7B, 0x81, 0x7D);
-pub const HIT_BG: Color32 = Color32::from_rgb(0xFF, 0xE3, 0x7A);
-pub const HIT_FG: Color32 = Color32::from_rgb(0x1E, 0x21, 0x1F);
-pub const WARN: Color32 = Color32::from_rgb(0x9A, 0x5B, 0x00);
+pub const BG: Color32 = Color32::from_rgb(0x0F, 0x15, 0x12);
+pub const SIDEBAR: Color32 = Color32::from_rgb(0x0A, 0x0F, 0x0C);
+pub const CARD: Color32 = Color32::from_rgb(0x17, 0x20, 0x1B);
+pub const CARD_HOVER: Color32 = Color32::from_rgb(0x1E, 0x2A, 0x23);
+pub const INPUT: Color32 = Color32::from_rgb(0x13, 0x1B, 0x16);
+pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x34, 0x2C);
+pub const ACCENT: Color32 = Color32::from_rgb(0x4A, 0xDE, 0x80);
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x17, 0x3D, 0x27);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(0x05, 0x1A, 0x0D);
+pub const TEXT: Color32 = Color32::from_rgb(0xE6, 0xEE, 0xE8);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0xB4, 0xC2, 0xB9);
+pub const WEAK: Color32 = Color32::from_rgb(0x7E, 0x91, 0x86);
+pub const HIT_BG: Color32 = Color32::from_rgb(0x3F, 0x7A, 0x2C);
+pub const HIT_FG: Color32 = Color32::from_rgb(0xF4, 0xFF, 0xE8);
+pub const WARN: Color32 = Color32::from_rgb(0xF2, 0xB8, 0x4B);
 
 pub fn kind_color(k: Kind) -> Color32 {
     match k {
-        Kind::Pdf => Color32::from_rgb(0xB8, 0x3A, 0x2E),
-        Kind::Word => Color32::from_rgb(0x2F, 0x62, 0xA8),
-        Kind::Sheet => Color32::from_rgb(0x2C, 0x7A, 0x4B),
-        Kind::Slides => Color32::from_rgb(0xB8, 0x5C, 0x1C),
-        Kind::Text => Color32::from_rgb(0x6A, 0x72, 0x6D),
-        Kind::Image => Color32::from_rgb(0x74, 0x55, 0x9A),
-        Kind::Other => Color32::from_rgb(0x3A, 0x7E, 0x8C),
+        Kind::Pdf => Color32::from_rgb(0xF0, 0x5A, 0x50),
+        Kind::Word => Color32::from_rgb(0x58, 0x9B, 0xF5),
+        Kind::Sheet => Color32::from_rgb(0x3D, 0xC9, 0x6E),
+        Kind::Slides => Color32::from_rgb(0xF5, 0x93, 0x47),
+        Kind::Text => Color32::from_rgb(0x9B, 0xAE, 0xA3),
+        Kind::Image => Color32::from_rgb(0xB0, 0x82, 0xF8),
+        Kind::Other => Color32::from_rgb(0x6F, 0xB8, 0xC8),
     }
 }
 
-pub const MAIL_COLOR: Color32 = Color32::from_rgb(0x8A, 0x6A, 0x12);
+pub const MAIL_COLOR: Color32 = Color32::from_rgb(0xF2, 0xC9, 0x4C);
 
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
@@ -53,54 +48,48 @@ pub fn reg(size: f32) -> FontId {
 
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
-    ctx.set_theme(Theme::Light);
-    let mut v = Visuals::light();
+    ctx.set_theme(Theme::Dark);
+    let mut v = Visuals::dark();
     v.panel_fill = BG;
-    v.window_fill = BG;
-    v.extreme_bg_color = Color32::WHITE;
-    v.faint_bg_color = ZEBRA;
-    v.code_bg_color = ZEBRA;
+    v.window_fill = CARD;
+    v.extreme_bg_color = INPUT;
+    v.faint_bg_color = CARD;
+    v.code_bg_color = INPUT;
     v.hyperlink_color = ACCENT;
-    v.selection.bg_fill = Color32::from_rgb(0xB7, 0xDB, 0xC4);
+    v.selection.bg_fill = Color32::from_rgb(0x26, 0x5C, 0x3A);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
-    v.window_stroke = Stroke::new(1.0, BORDER_STRONG);
-    v.window_shadow = egui::epaint::Shadow::NONE;
-    v.popup_shadow = egui::epaint::Shadow::NONE;
-    let r = CornerRadius::same(4);
-    v.window_corner_radius = r;
-    v.menu_corner_radius = r;
-    v.widgets.noninteractive.bg_fill = BG;
-    v.widgets.noninteractive.weak_bg_fill = BG;
+    v.window_stroke = Stroke::new(1.0, BORDER);
+    let r = CornerRadius::same(8);
+    v.widgets.noninteractive.bg_fill = CARD;
+    v.widgets.noninteractive.weak_bg_fill = CARD;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_DIM);
     v.widgets.noninteractive.corner_radius = r;
-    v.widgets.inactive.bg_fill = Color32::WHITE;
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xF8, 0xF9, 0xF8);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
+    v.widgets.inactive.bg_fill = CARD_HOVER;
+    v.widgets.inactive.weak_bg_fill = CARD_HOVER;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.inactive.corner_radius = r;
-    v.widgets.hovered.bg_fill = Color32::from_rgb(0xF0, 0xF2, 0xF0);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xEE, 0xF0, 0xEE);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA0, 0x9C));
+    v.widgets.hovered.bg_fill = Color32::from_rgb(0x24, 0x33, 0x2A);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x24, 0x33, 0x2A);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x3A, 0x7A, 0x52));
     v.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.hovered.corner_radius = r;
-    v.widgets.hovered.expansion = 0.0;
-    v.widgets.active.bg_fill = Color32::from_rgb(0xE2, 0xE6, 0xE3);
-    v.widgets.active.weak_bg_fill = Color32::from_rgb(0xE2, 0xE6, 0xE3);
+    v.widgets.active.bg_fill = ACCENT_DARK;
+    v.widgets.active.weak_bg_fill = ACCENT_DARK;
     v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
     v.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.active.corner_radius = r;
-    v.widgets.active.expansion = 0.0;
     v.widgets.open = v.widgets.active;
-    ctx.set_visuals_of(Theme::Light, v);
-    ctx.style_mut_of(Theme::Light, |s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        s.spacing.button_padding = egui::vec2(10.0, 3.0);
-        s.spacing.interact_size.y = 24.0;
-        s.text_styles.insert(TextStyle::Body, reg(13.0));
-        s.text_styles.insert(TextStyle::Button, reg(13.0));
-        s.text_styles.insert(TextStyle::Small, reg(11.0));
-        s.text_styles.insert(TextStyle::Heading, bold(17.0));
+    ctx.set_visuals_of(Theme::Dark, v);
+    ctx.style_mut_of(Theme::Dark, |s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(12.0, 6.0);
+        s.spacing.interact_size.y = 26.0;
+        s.text_styles.insert(TextStyle::Body, reg(14.0));
+        s.text_styles.insert(TextStyle::Button, reg(14.0));
+        s.text_styles.insert(TextStyle::Small, reg(11.5));
+        s.text_styles.insert(TextStyle::Heading, bold(22.0));
     });
 }
 
