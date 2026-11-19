@@ -7,6 +7,7 @@ mod mail;
 mod model;
 mod search;
 mod theme;
+mod thumbs;
 mod util;
 
 use eframe::egui;

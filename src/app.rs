@@ -72,6 +72,7 @@ pub struct DocApp {
     frames: u32,
     shot_sent: bool,
     logo: egui::TextureHandle,
+    thumbs: crate::thumbs::Thumbs,
 }
 
 impl DocApp {
@@ -85,6 +86,7 @@ impl DocApp {
     ) -> Self {
         theme::apply(&cc.egui_ctx);
         let settings = store.load_settings();
+        let thumbs = crate::thumbs::Thumbs::new(store.thumb_dir(), cc.egui_ctx.clone());
         let logo = cc.egui_ctx.load_texture(
             "doczilla-logo",
             egui::ColorImage::from_rgba_unmultiplied([192, 192], &theme::icon_rgba(192)),
@@ -121,6 +123,7 @@ impl DocApp {
             frames: 0,
             shot_sent: false,
             logo,
+            thumbs,
         }
     }
 
@@ -135,6 +138,7 @@ impl DocApp {
         self.errors = idx.errors;
         self.mail_denied = idx.mail_denied;
         self.docs = Arc::new(idx.docs);
+        self.thumbs.clear();
         self.mails = Arc::new(idx.mails);
         self.sel_doc = None;
         self.sel_mail = None;
@@ -410,6 +414,7 @@ impl DocApp {
             View::Docs(Some(k)) => (k.label().to_string(), self.doc_results.len()),
             _ => ("E-Mail-Postfach".to_string(), self.mail_results.len()),
         };
+        let wide = ui.available_width() > 900.0;
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).font(bold(22.0)).color(TEXT));
             ui.add_space(6.0);
@@ -435,7 +440,26 @@ impl DocApp {
                             ui.selectable_value(&mut self.sort, s, label);
                         }
                     });
-                ui.label(RichText::new("Sortieren:").color(WEAK).size(12.5));
+                if wide {
+                    ui.label(RichText::new("Sortieren:").color(WEAK).size(12.5));
+                }
+                if !mail {
+                    ui.add_space(if wide { 14.0 } else { 6.0 });
+                    let mut grid = self.settings.grid_view;
+                    if ui.selectable_label(grid, "Kacheln").clicked() {
+                        grid = true;
+                    }
+                    if ui.selectable_label(!grid, "Liste").clicked() {
+                        grid = false;
+                    }
+                    if wide {
+                        ui.label(RichText::new("Ansicht:").color(WEAK).size(12.5));
+                    }
+                    if grid != self.settings.grid_view {
+                        self.settings.grid_view = grid;
+                        self.store.save_settings(&self.settings);
+                    }
+                }
                 if self.sort != before {
                     self.dirty = true;
                 }
@@ -545,10 +569,13 @@ impl DocApp {
                 if ui.checkbox(&mut self.names_only, "Nur in Dateinamen").changed() {
                     self.dirty = true;
                 }
-                ui.label(
-                    RichText::new("Dateien bleiben an ihrem Ort – DocZilla merkt sich nur, wo sie liegen")
-                        .color(WEAK)
-                        .size(12.0),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Dateien bleiben an ihrem Ort – DocZilla merkt sich nur, wo sie liegen")
+                            .color(WEAK)
+                            .size(12.0),
+                    )
+                    .truncate(),
                 );
             }
         });
@@ -612,7 +639,11 @@ impl DocApp {
             return;
         }
         let terms = search::terms(&self.query);
-        let row_h = 74.0;
+        if self.settings.grid_view {
+            self.doc_grid(ui);
+            return;
+        }
+        let row_h = 92.0;
         ui.spacing_mut().item_spacing.y = 6.0;
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -621,13 +652,48 @@ impl DocApp {
                     let idx = self.doc_results[i];
                     let d = &self.docs[idx];
                     let selected = self.sel_doc == Some(idx);
-                    let resp = doc_row(ui, d, &terms, selected, row_h);
+                    let thumb = self.thumbs.get(d);
+                    let resp = doc_row(ui, d, thumb, &terms, selected, row_h);
                     if resp.clicked() {
                         self.sel_doc = Some(idx);
                     }
                     if resp.double_clicked() {
                         open_path(&d.path);
                     }
+                }
+            });
+    }
+
+    fn doc_grid(&mut self, ui: &mut egui::Ui) {
+        let (tile_w, tile_h, gap) = (178.0f32, 250.0f32, 12.0f32);
+        let avail = ui.available_width() - 14.0;
+        let cols = ((avail + gap) / (tile_w + gap)).floor().max(1.0) as usize;
+        let tw = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+        let n = self.doc_results.len();
+        let rows = n.div_ceil(cols);
+        ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show_rows(ui, tile_h, rows, |ui, range| {
+                for r in range {
+                    ui.horizontal(|ui| {
+                        for c in 0..cols {
+                            let i = r * cols + c;
+                            if i >= n {
+                                break;
+                            }
+                            let idx = self.doc_results[i];
+                            let d = &self.docs[idx];
+                            let thumb = self.thumbs.get(d);
+                            let resp = doc_tile(ui, d, thumb, self.sel_doc == Some(idx), tw, tile_h);
+                            if resp.clicked() {
+                                self.sel_doc = Some(idx);
+                            }
+                            if resp.double_clicked() {
+                                open_path(&d.path);
+                            }
+                        }
+                    });
                 }
             });
     }
@@ -664,6 +730,15 @@ impl DocApp {
         let docs = self.docs.clone();
         let d = &docs[idx];
         let terms = search::terms(&self.query);
+        let thumb = self.thumbs.get(d);
+        let w = ui.available_width();
+        let (pr, presp) = ui.allocate_exact_size(Vec2::new(w, (w * 1.15).min(400.0)), Sense::click());
+        ui.painter().rect_filled(pr, CornerRadius::same(10), Color32::from_rgb(0x0C, 0x12, 0x0E));
+        paint_thumb(ui.painter(), pr.shrink(12.0), d, thumb);
+        if presp.on_hover_text("Doppelklick öffnet die Datei").double_clicked() {
+            open_path(&d.path);
+        }
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
             badge(ui, &d.ext, kind_color(d.kind), Vec2::new(48.0, 48.0));
             ui.vertical(|ui| {
@@ -893,6 +968,7 @@ impl eframe::App for DocApp {
         let ctx = ui.ctx().clone();
         self.frames += 1;
         self.poll_job(&ctx);
+        self.thumbs.poll(&ctx);
         self.maybe_search(&ctx);
 
         egui::Panel::left("sidebar")
@@ -947,7 +1023,9 @@ impl eframe::App for DocApp {
 
         if let Some(path) = self.shot.clone() {
             ctx.request_repaint();
-            if self.frames >= 120 && !self.shot_sent {
+            let t = ctx.input(|i| i.time);
+            let settled = self.job.is_none() && !self.thumbs.busy();
+            if self.frames >= 120 && !self.shot_sent && (settled || t > 8.0) {
                 self.shot_sent = true;
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.size;
@@ -1188,16 +1266,23 @@ fn row_frame(ui: &mut egui::Ui, h: f32, selected: bool) -> (Rect, egui::Response
     (rect, resp.on_hover_cursor(CursorIcon::PointingHand))
 }
 
-fn doc_row(ui: &mut egui::Ui, d: &DocEntry, terms: &[String], selected: bool, h: f32) -> egui::Response {
+fn doc_row(
+    ui: &mut egui::Ui,
+    d: &DocEntry,
+    thumb: Option<(egui::TextureId, Vec2)>,
+    terms: &[String],
+    selected: bool,
+    h: f32,
+) -> egui::Response {
     let (rect, resp) = row_frame(ui, h, selected);
     let p = ui.painter().clone();
-    let badge_r = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.center().y - 23.0), Vec2::new(40.0, 46.0));
-    paint_badge(&p, badge_r, &d.ext, kind_color(d.kind));
-    let x = badge_r.right() + 14.0;
+    let thumb_r = Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.top() + 8.0), Vec2::new(60.0, h - 16.0));
+    paint_thumb(&p, thumb_r, d, thumb);
+    let x = thumb_r.right() + 16.0;
     let meta_w = 130.0;
     let w = rect.right() - x - meta_w - 10.0;
     let name = p.layout_job(line_job(&d.name, bold(15.0), TEXT, w));
-    p.galley(Pos2::new(x, rect.top() + 11.0), name, TEXT);
+    p.galley(Pos2::new(x, rect.top() + 18.0), name, TEXT);
 
     let snip = if terms.is_empty() {
         None
@@ -1217,20 +1302,20 @@ fn doc_row(ui: &mut egui::Ui, d: &DocEntry, terms: &[String], selected: bool, h:
     };
     job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(10.0));
     let g = p.layout_job(job);
-    p.galley(Pos2::new(x, rect.top() + 32.0), g, TEXT_DIM);
+    p.galley(Pos2::new(x, rect.top() + 40.0), g, TEXT_DIM);
 
     let folder = p.layout_job(line_job(&format!("📁 {}", nice_path(&d.dir)), reg(11.5), WEAK, w));
-    p.galley(Pos2::new(x, rect.top() + 51.0), folder, WEAK);
+    p.galley(Pos2::new(x, rect.top() + 60.0), folder, WEAK);
 
     p.text(
-        Pos2::new(rect.right() - 14.0, rect.top() + 19.0),
+        Pos2::new(rect.right() - 14.0, rect.top() + 26.0),
         Align2::RIGHT_CENTER,
         fmt_day(d.modified),
         reg(12.0),
         TEXT_DIM,
     );
     p.text(
-        Pos2::new(rect.right() - 14.0, rect.top() + 39.0),
+        Pos2::new(rect.right() - 14.0, rect.top() + 46.0),
         Align2::RIGHT_CENTER,
         fmt_size(d.size),
         reg(11.5),
@@ -1328,4 +1413,119 @@ fn preview(ui: &mut egui::Ui, text: &str, terms: &[String]) {
                 ui.label(RichText::new("… (gekürzt)").color(WEAK).size(12.0));
             }
         });
+}
+
+/// Draws the preview picture of a document inside `area`: the real preview when
+/// it is ready, otherwise a small page with the document's first lines.
+fn paint_thumb(p: &egui::Painter, area: Rect, d: &DocEntry, thumb: Option<(egui::TextureId, Vec2)>) {
+    let shadow = Color32::from_black_alpha(90);
+    let page = match thumb {
+        Some((id, size)) if size.x > 0.0 && size.y > 0.0 => {
+            let scale = (area.width() / size.x).min(area.height() / size.y);
+            let r = Rect::from_center_size(area.center(), size * scale);
+            p.rect_filled(r.translate(Vec2::new(0.0, 2.0)).expand(1.0), CornerRadius::same(3), shadow);
+            if d.kind != Kind::Image {
+                p.rect_filled(r, CornerRadius::same(2), Color32::WHITE);
+            }
+            p.image(id, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            r
+        }
+        _ => {
+            let pw = area.width().min(area.height() * 0.76);
+            let r = Rect::from_center_size(area.center(), Vec2::new(pw, pw / 0.76));
+            p.rect_filled(r.translate(Vec2::new(0.0, 2.0)).expand(1.0), CornerRadius::same(3), shadow);
+            p.rect_filled(r, CornerRadius::same(3), Color32::from_rgb(0xF4, 0xF6, 0xF4));
+            let fold = (r.width() * 0.2).min(18.0);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(r.right() - fold, r.top()),
+                    Pos2::new(r.right(), r.top()),
+                    Pos2::new(r.right(), r.top() + fold),
+                ],
+                BG,
+                Stroke::NONE,
+            ));
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(r.right() - fold, r.top()),
+                    Pos2::new(r.right(), r.top() + fold),
+                    Pos2::new(r.right() - fold, r.top() + fold),
+                ],
+                Color32::from_rgb(0xC9, 0xD3, 0xCD),
+                Stroke::NONE,
+            ));
+            let pad = (r.width() * 0.1).max(3.0);
+            let inner = r.shrink(pad);
+            if d.text.trim().is_empty() {
+                p.text(
+                    inner.center(),
+                    Align2::CENTER_CENTER,
+                    d.ext.to_uppercase(),
+                    bold((r.width() * 0.2).clamp(9.0, 30.0)),
+                    kind_color(d.kind).gamma_multiply(0.9),
+                );
+            } else {
+                let fs = (r.width() / 16.0).clamp(4.0, 11.0);
+                let text: String = d.text.chars().take(1200).collect();
+                let mut job = LayoutJob::single_section(
+                    text,
+                    TextFormat::simple(reg(fs), Color32::from_rgb(0x55, 0x60, 0x5A)),
+                );
+                job.wrap.max_width = inner.width() - fold * 0.3;
+                job.wrap.max_rows = ((inner.height() - fs) / (fs * 1.2)).floor().max(1.0) as usize;
+                job.wrap.break_anywhere = true;
+                let g = p.layout_job(job);
+                p.with_clip_rect(inner).galley(inner.min + Vec2::new(0.0, fs * 0.6), g, TEXT);
+            }
+            r
+        }
+    };
+    // file type tag in the corner
+    if page.width() >= 30.0 {
+        let label: String = d.ext.to_uppercase().chars().take(4).collect();
+        let fs = if page.width() > 120.0 { 11.0 } else { 9.0 };
+        let g = p.layout_no_wrap(label, bold(fs), Color32::from_rgb(0x08, 0x10, 0x0B));
+        let chip = Rect::from_min_size(
+            Pos2::new(page.left() - 3.0, page.bottom() - g.size().y - 8.0),
+            g.size() + Vec2::new(8.0, 4.0),
+        );
+        p.rect_filled(chip, CornerRadius::same(3), kind_color(d.kind));
+        p.galley(chip.min + Vec2::new(4.0, 2.0), g, TEXT);
+    }
+}
+
+fn doc_tile(
+    ui: &mut egui::Ui,
+    d: &DocEntry,
+    thumb: Option<(egui::TextureId, Vec2)>,
+    selected: bool,
+    w: f32,
+    h: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    let p = ui.painter().clone();
+    let fill = if selected {
+        Color32::from_rgb(0x1A, 0x33, 0x24)
+    } else if resp.hovered() {
+        CARD_HOVER
+    } else {
+        CARD
+    };
+    p.rect_filled(rect, CornerRadius::same(10), fill);
+    if selected {
+        p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.5, ACCENT), egui::StrokeKind::Inside);
+    }
+    let img = Rect::from_min_max(rect.min + Vec2::new(14.0, 14.0), Pos2::new(rect.right() - 14.0, rect.bottom() - 62.0));
+    paint_thumb(&p, img, d, thumb);
+    let name = p.layout_job(line_job(&d.name, bold(13.0), TEXT, w - 24.0));
+    p.galley(Pos2::new(rect.left() + 12.0, rect.bottom() - 50.0), name, TEXT);
+    let meta = p.layout_job(line_job(
+        &format!("{}  ·  {}", fmt_day(d.modified), fmt_size(d.size)),
+        reg(11.5),
+        WEAK,
+        w - 24.0,
+    ));
+    p.galley(Pos2::new(rect.left() + 12.0, rect.bottom() - 28.0), meta, WEAK);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(nice_path(&d.path))
 }

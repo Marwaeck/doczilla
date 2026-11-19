@@ -142,6 +142,8 @@ pub struct Settings {
     pub mail_sources: Vec<Location>,
     #[serde(default)]
     pub include_images: bool,
+    #[serde(default)]
+    pub grid_view: bool,
 }
 
 impl Settings {
@@ -163,6 +165,7 @@ impl Settings {
             locations,
             mail_sources: crate::mail::detect_sources(),
             include_images: false,
+            grid_view: false,
         }
     }
 }
@@ -202,6 +205,10 @@ impl Store {
         });
         let _ = std::fs::create_dir_all(&dir);
         Store { dir }
+    }
+
+    pub fn thumb_dir(&self) -> PathBuf {
+        self.dir.join("thumbs")
     }
 
     fn settings_path(&self) -> PathBuf {
