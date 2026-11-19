@@ -2,7 +2,7 @@
 # DocZilla auf GitHub hochladen.
 # Doppelklick im Finder genügt. Beim ersten Mal wird das Repo angelegt,
 # danach werden nur noch die neuesten Änderungen hochgeladen.
-# Zum Schluss liegt eine Arbeitskopie unter ~/Documents/GitRepos/doczilla.
+# Zum Schluss liegt eine Arbeitskopie unter ~/Documents/GitHub/doczilla.
 
 REPO_NAME="doczilla"
 SICHTBARKEIT="private"   # "public" eintragen, wenn es jeder sehen darf
@@ -69,8 +69,8 @@ fi
 echo
 echo "Erledigt: https://github.com/$KONTO/$REPO_NAME"
 
-# Arbeitskopie unter Dokumente/GitRepos anlegen bzw. aktualisieren
-ZIEL="$HOME/Documents/GitRepos/$REPO_NAME"
+# Arbeitskopie unter Dokumente/GitHub anlegen bzw. aktualisieren
+ZIEL="$HOME/Documents/GitHub/$REPO_NAME"
 echo
 if [ -d "$ZIEL/.git" ]; then
   echo "Arbeitskopie gibt es schon: $ZIEL – hole den neuesten Stand …"
@@ -78,7 +78,7 @@ if [ -d "$ZIEL/.git" ]; then
 elif [ -e "$ZIEL" ]; then
   echo "Hinweis: $ZIEL existiert schon, ist aber kein Git-Ordner – nichts verändert."
 else
-  mkdir -p "$HOME/Documents/GitRepos"
+  mkdir -p "$HOME/Documents/GitHub"
   git clone "https://github.com/$KONTO/$REPO_NAME.git" "$ZIEL" || ende 1
   echo "Arbeitskopie angelegt: $ZIEL"
 fi
