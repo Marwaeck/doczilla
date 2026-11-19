@@ -11,6 +11,7 @@ Es wird nichts kopiert, verschoben oder verändert: DocZilla merkt sich nur, *wo
 
 - **Suchorte frei wählen** – beliebige Ordner hinzufügen, an- und abschalten (Standard: Dokumente, Schreibtisch, Downloads).
 - **Volltextsuche** in Dateinamen und Inhalten, mit markierten Treffern und Vorschau.
+- **Vorschaubilder** jedes Dokuments (auf dem Mac über Quick Look), als Liste oder Kacheln.
 - **Viele Formate**: PDF, Word (DOCX, ältere DOC grob), Excel (XLSX, CSV), PowerPoint (PPTX), OpenDocument, RTF, Text, Markdown, HTML, EPUB; Apple-iWork-Dateien und Bilder nach Dateiname.
 - **Filter** nach Art (PDF, Texte, Tabellen, Präsentationen …) und nach Suchort, Sortierung nach Treffer, Datum, Name oder Größe.
 - **Öffnen**, **im Finder zeigen** oder **Pfad kopieren** mit einem Klick.
@@ -31,6 +32,10 @@ cargo run --release
 ```
 
 Der Suchindex und die Einstellungen liegen im Benutzer-Datenordner (`~/Library/Application Support/DocZilla` auf macOS).
+
+## Auf GitHub hochladen
+
+Doppelklick auf `github-hochladen.command`: Beim ersten Mal wird das Repo `doczilla` (privat) angelegt, danach wird jeweils der neueste Stand hochgeladen. Voraussetzung: das GitHub-Programm `gh` (`brew install gh`).
 
 ## Technik
 
