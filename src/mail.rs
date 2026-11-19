@@ -103,9 +103,11 @@ pub fn mailbox_name(path: &Path, root: &Path) -> String {
             }
         }
     }
-    path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    let single = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("eml") || e.eq_ignore_ascii_case("emlx"));
+    let named = if single { path.parent().and_then(|p| p.file_name()) } else { path.file_stem() };
+    named.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 pub struct Parsed {
