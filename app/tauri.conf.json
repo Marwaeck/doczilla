@@ -1,0 +1,14 @@
+{
+  "productName": "DocZilla",
+  "version": "0.1.0",
+  "identifier": "de.doczilla.app",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' doc: data: blob:; media-src doc: blob:; font-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost doc: blob: data:; worker-src 'self' blob:; frame-src 'self' about: blob:; object-src 'none'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}

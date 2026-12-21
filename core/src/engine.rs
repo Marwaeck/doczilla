@@ -1,0 +1,960 @@
+use crate::extract::Extractor;
+use crate::query::{self, Query};
+use crate::rules::{self, Action, File, Item, Manual, PreparedRule, Rule, Targets};
+use crate::{check, file_name, fold, is_inside, kind, mail, mover, now_ms, parent_dir, preview, scan, store, thumbs};
+use anyhow::{anyhow, bail, Context, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+type Emit = Box<dyn Fn(&str, Value) + Send + Sync>;
+
+/// Alle Dateien mit ihren Zuordnungen, fertig ausgewertet im Speicher.
+#[derive(Default)]
+struct Snapshot {
+    items: Vec<Item>,
+    by_id: HashMap<i64, usize>,
+    targets: Targets,
+    folder_names: HashMap<i64, String>,
+    folder_parents: HashMap<i64, Option<i64>>,
+}
+
+impl Snapshot {
+    fn get(&self, id: i64) -> Result<&Item> {
+        self.by_id.get(&id).map(|index| &self.items[*index]).context("Datei ist nicht mehr in der Datenbank")
+    }
+
+    fn folder_tree(&self, id: i64) -> HashSet<i64> {
+        let mut tree = HashSet::from([id]);
+        loop {
+            let before = tree.len();
+            let more: Vec<i64> = self.folder_parents.iter()
+                .filter(|(_, parent)| parent.is_some_and(|p| tree.contains(&p))).map(|(id, _)| *id).collect();
+            tree.extend(more);
+            if tree.len() == before { return tree; }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Status {
+    scanning: bool,
+    index_left: i64,
+    offline: Vec<String>,
+}
+
+#[derive(Default)]
+struct LastResult {
+    ids: Vec<i64>,
+    expression: Option<String>,
+}
+
+/// Vorheriger Stand der Angaben zu den betroffenen Dateien.
+struct Undo {
+    label: String,
+    files: Vec<i64>,
+    meta: Vec<(i64, i64, Option<i64>, Option<i64>, String, Option<String>, i64)>,
+    tags: Vec<(i64, i64, i64)>,
+    folders: Vec<(i64, i64, i64)>,
+}
+
+pub struct Engine {
+    pub dir: PathBuf,
+    db: Mutex<Connection>,
+    snapshot: RwLock<Arc<Snapshot>>,
+    last: Mutex<LastResult>,
+    undo: Mutex<Vec<Undo>>,
+    status: Mutex<Status>,
+    scan_lock: Mutex<()>,
+    wake: (Mutex<bool>, Condvar),
+    stop: AtomicBool,
+    extractor: Extractor,
+    emit: Emit,
+}
+
+/// Unterscheidet "nicht angegeben" von "null".
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Assign {
+    ids: Vec<i64>,
+    label: String,
+    add_tags: Vec<i64>,
+    remove_tags: Vec<i64>,
+    add_folders: Vec<i64>,
+    remove_folders: Vec<i64>,
+    /// Zahl, null (keine) oder "auto" (Regeln entscheiden)
+    #[serde(deserialize_with = "given")]
+    category: Option<Value>,
+    favorite: Option<bool>,
+    note: Option<String>,
+    #[serde(deserialize_with = "given")]
+    due: Option<Value>,
+    due_done: Option<bool>,
+}
+
+fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
+    serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null)).map_err(|e| anyhow!("Angabe „{name}“ fehlt oder ist ungültig: {e}"))
+}
+
+impl Engine {
+    pub fn open(dir: &Path, helper: Option<PathBuf>, emit: Emit) -> Result<Arc<Engine>> {
+        std::fs::create_dir_all(dir)?;
+        let _ = std::fs::remove_dir_all(dir.join("tmp"));
+        let db = store::open(&dir.join("doczilla.sqlite"))?;
+        let engine = Arc::new(Engine {
+            db: Mutex::new(db),
+            snapshot: Default::default(),
+            last: Default::default(),
+            undo: Default::default(),
+            status: Default::default(),
+            scan_lock: Default::default(),
+            wake: Default::default(),
+            stop: AtomicBool::new(false),
+            extractor: Extractor { helper, temp: dir.join("tmp") },
+            emit,
+            dir: dir.to_path_buf(),
+        });
+        engine.daily_backup();
+        engine.refresh()?;
+        Ok(engine)
+    }
+
+    fn connection(&self) -> Result<Connection> {
+        store::open(&self.dir.join("doczilla.sqlite"))
+    }
+
+    // MARK: Hintergrundarbeit
+
+    /// Startet Einlesen, Textindex und Dateiüberwachung.
+    pub fn start(self: &Arc<Self>) {
+        let engine = self.clone();
+        std::thread::spawn(move || engine.index_loop());
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = engine.scan() { engine.fail(&error); }
+            engine.watch_loop();
+        });
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.wake_indexer();
+    }
+
+    fn fail(&self, error: &anyhow::Error) {
+        (self.emit)("error", json!(format!("{error:#}")));
+    }
+
+    fn send_status(&self) {
+        let status = self.status.lock().unwrap();
+        (self.emit)("status", json!({"scanning": status.scanning, "index_left": status.index_left, "offline": status.offline}));
+    }
+
+    fn wake_indexer(&self) {
+        *self.wake.0.lock().unwrap() = true;
+        self.wake.1.notify_all();
+    }
+
+    fn sources(&self) -> Result<Vec<String>> {
+        let db = self.db.lock().unwrap();
+        let list = db.prepare("SELECT path FROM sources ORDER BY path")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(list)
+    }
+
+    fn watch_loop(self: Arc<Self>) {
+        use notify::{RecursiveMode, Watcher};
+        let (send, receive) = std::sync::mpsc::channel();
+        let Ok(mut watcher) = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            // Lesezugriffe (auch die eigenen) sind keine Änderung.
+            if event.is_ok_and(|e| !e.kind.is_access()) { let _ = send.send(()); }
+        }) else { return };
+        let mut watched: HashSet<String> = HashSet::new();
+        while !self.stop.load(Ordering::Relaxed) {
+            let wanted: HashSet<String> = self.sources().unwrap_or_default().into_iter().collect();
+            for path in watched.difference(&wanted) { let _ = watcher.unwatch(Path::new(path)); }
+            watched = wanted.into_iter()
+                .filter(|path| watched.contains(path) || watcher.watch(Path::new(path), RecursiveMode::Recursive).is_ok()).collect();
+            if receive.recv_timeout(Duration::from_secs(5)).is_err() { continue; }
+            // Kurz sammeln: Kopiervorgänge melden viele Änderungen hintereinander.
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end && receive.recv_timeout(Duration::from_millis(1200)).is_ok() {}
+            if let Err(error) = self.scan() { self.fail(&error); }
+        }
+    }
+
+    /// Gleicht die Datenbank mit den Speicherorten ab.
+    pub fn scan(&self) -> Result<()> {
+        let _only_one = self.scan_lock.lock().unwrap();
+        self.status.lock().unwrap().scanning = true;
+        self.send_status();
+        let outcome = self.scan_inner();
+        self.status.lock().unwrap().scanning = false;
+        self.send_status();
+        let changed = outcome?;
+        if changed {
+            self.refresh()?;
+            (self.emit)("changed", Value::Null);
+        }
+        self.wake_indexer();
+        Ok(())
+    }
+
+    fn scan_inner(&self) -> Result<bool> {
+        let sources = self.sources()?;
+        let result = scan::scan(&sources);
+        struct Known { id: i64, inode: i64, created: i64, size: i64, modified: i64, missing: i64, cloud: bool }
+        let mut db = self.connection()?;
+        let tx = db.transaction()?;
+        let mut known: HashMap<String, Known> = tx.prepare("SELECT path, id, inode, created, size, modified, missing, cloud FROM files")?
+            .query_map([], |r| Ok((r.get(0)?, Known { id: r.get(1)?, inode: r.get(2)?, created: r.get(3)?, size: r.get(4)?,
+                modified: r.get(5)?, missing: r.get(6)?, cloud: r.get(7)? })))?.collect::<Result<_, _>>()?;
+        let (mut added, mut moved, mut updated, mut removed) = (0, 0, 0, 0);
+        let mut fresh = Vec::new();
+        for file in result.files {
+            match known.remove(&file.path) {
+                None => fresh.push(file),
+                Some(k) if k.size != file.size || k.modified != file.modified || k.cloud != file.cloud => {
+                    tx.execute("UPDATE files SET size=?2, created=?3, modified=?4, inode=?5, cloud=?6, missing=0, hash=NULL, indexed=0 WHERE id=?1",
+                        params![k.id, file.size, file.created, file.modified, file.inode, file.cloud])?;
+                    updated += 1;
+                }
+                Some(k) if k.missing != 0 || k.inode != file.inode => {
+                    tx.execute("UPDATE files SET missing=0, inode=?2, created=?3 WHERE id=?1", params![k.id, file.inode, file.created])?;
+                    updated += 1;
+                }
+                _ => {}
+            }
+        }
+        // Übrig sind Einträge ohne Datei am alten Ort. Gleiche Kennung und Erstellzeit heißt: im Finder verschoben.
+        let gone: HashMap<i64, (String, i64)> = known.iter().map(|(path, k)| (k.inode, (path.clone(), k.created))).collect();
+        for file in fresh {
+            let old = gone.get(&file.inode).filter(|(path, created)| *created == file.created && known.contains_key(path)).map(|(path, _)| path.clone());
+            let ext = kind::ext_of(file_name(&file.path));
+            if let Some(k) = old.and_then(|path| known.remove(&path)) {
+                let same = k.size == file.size && k.modified == file.modified;
+                tx.execute("UPDATE files SET path=?2, ext=?3, kind=?4, size=?5, modified=?6, cloud=?7, missing=0,
+                    indexed = CASE WHEN ?8 THEN indexed ELSE 0 END, hash = CASE WHEN ?8 THEN hash END WHERE id=?1",
+                    params![k.id, file.path, ext, kind::kind_of(&ext), file.size, file.modified, file.cloud, same])?;
+                moved += 1;
+            } else {
+                tx.prepare_cached("INSERT INTO files (path, ext, kind, size, created, modified, inode, cloud, added) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?
+                    .execute(params![file.path, ext, kind::kind_of(&ext), file.size, file.created, file.modified, file.inode, file.cloud, now_ms()])?;
+                added += 1;
+            }
+        }
+        for (path, k) in known {
+            if result.unreadable.iter().any(|dir| is_inside(&path, dir)) { continue; }
+            // 1: Datei fehlt, 2: Speicherort wurde aus DocZilla entfernt
+            let state = if sources.iter().any(|dir| is_inside(&path, dir)) { 1 } else { 2 };
+            if k.missing == state { continue; }
+            let kept: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM file_meta WHERE file=?1) OR EXISTS (SELECT 1 FROM file_tags WHERE file=?1)
+                OR EXISTS (SELECT 1 FROM file_folders WHERE file=?1)", [k.id], |r| r.get(0))?;
+            if kept { tx.execute("UPDATE files SET missing=?2 WHERE id=?1", (k.id, state))?; } else { tx.execute("DELETE FROM files WHERE id=?1", [k.id])?; }
+            removed += 1;
+        }
+        let changed = added + moved + updated + removed > 0;
+        if changed {
+            let parts: Vec<String> = [(added, "neu"), (updated, "geändert"), (moved, "am neuen Ort wiedererkannt"), (removed, "nicht mehr vorhanden")]
+                .iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+            store::log(&tx, &format!("Eingelesen: {}", parts.join(", ")))?;
+        }
+        tx.commit()?;
+        let mut status = self.status.lock().unwrap();
+        let news = status.offline != result.unreadable;
+        status.offline = result.unreadable;
+        Ok(changed || news)
+    }
+
+    fn index_loop(self: Arc<Self>) {
+        let mut last_refresh = Instant::now();
+        while !self.stop.load(Ordering::Relaxed) {
+            match self.index_batch() {
+                Ok(0) => {
+                    let mut wake = self.wake.0.lock().unwrap();
+                    while !*wake { wake = self.wake.1.wait(wake).unwrap(); }
+                    *wake = false;
+                }
+                Ok(_) => {
+                    let done = self.status.lock().unwrap().index_left == 0;
+                    if done || last_refresh.elapsed() > Duration::from_secs(6) {
+                        if let Err(error) = self.refresh() { self.fail(&error); }
+                        (self.emit)("changed", Value::Null);
+                        last_refresh = Instant::now();
+                    }
+                }
+                Err(error) => {
+                    self.fail(&error);
+                    std::thread::sleep(Duration::from_secs(10));
+                }
+            }
+        }
+    }
+
+    /// Erfasst den Text der nächsten Dateien. Dateien, die nur in iCloud liegen, bleiben unangetastet.
+    pub fn index_batch(&self) -> Result<usize> {
+        let mut db = self.connection()?;
+        let todo: Vec<(i64, String, String)> = db.prepare("SELECT id, path, ext FROM files WHERE indexed=0 AND missing=0 AND cloud=0 ORDER BY modified DESC LIMIT 24")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        if todo.is_empty() { return Ok(0); }
+        let queue = Mutex::new(todo.iter());
+        let results = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| loop {
+                    let next = queue.lock().unwrap().next();
+                    let Some((id, path, ext)) = next else { break };
+                    let extracted = self.extractor.file(Path::new(path), ext);
+                    results.lock().unwrap().push((*id, extracted));
+                });
+            }
+        });
+        let results = results.into_inner().unwrap();
+        let tx = db.transaction()?;
+        for (id, extracted) in &results {
+            tx.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
+            let state = match &extracted.text {
+                Some(text) => { tx.execute("INSERT INTO fts (rowid, body) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", (id, text))?; 1 }
+                None if extracted.failed => 3,
+                None => 2,
+            };
+            tx.execute("DELETE FROM attachments WHERE file=?1", [id])?;
+            for part in extracted.attachments.iter().filter(|a| !a.inline) {
+                tx.execute("INSERT INTO attachments (file, idx, name, size) SELECT ?1,?2,?3,?4 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
+                    params![id, part.index as i64, part.name, part.size as i64])?;
+            }
+            tx.execute("UPDATE files SET indexed=?2 WHERE id=?1", (id, state))?;
+        }
+        let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=0 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        tx.commit()?;
+        self.status.lock().unwrap().index_left = left;
+        self.send_status();
+        Ok(results.len())
+    }
+
+    fn daily_backup(&self) {
+        let dir = self.dir.join("sicherungen");
+        let file = dir.join(format!("{}.sqlite", chrono::Local::now().format("%Y-%m-%d")));
+        if file.exists() || self.snapshot_db(&file).is_err() { return; }
+        let mut old: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "sqlite")).collect();
+        old.sort();
+        for path in old.iter().rev().skip(14) { let _ = std::fs::remove_file(path); }
+    }
+
+    fn snapshot_db(&self, target: &Path) -> Result<()> {
+        if let Some(dir) = target.parent() { std::fs::create_dir_all(dir)?; }
+        self.db.lock().unwrap().execute("VACUUM INTO ?1", [target.to_str().context("Ungültiger Pfad")?])?;
+        Ok(())
+    }
+
+    // MARK: Auswertung
+
+    /// Baut den Stand im Speicher neu auf und wendet alle Regeln an.
+    pub fn refresh(&self) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        let mut shot = Snapshot::default();
+        let names = |table: &str| -> Result<HashMap<i64, String>> {
+            Ok(db.prepare(&format!("SELECT id, name FROM {table}"))?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+        };
+        shot.targets.tags = names("tags")?;
+        shot.targets.categories = names("categories")?;
+        shot.folder_names = names("folders")?;
+        shot.targets.folders = shot.folder_names.keys().copied().collect();
+        shot.folder_parents = db.prepare("SELECT id, parent FROM folders")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+
+        let mut manual: HashMap<i64, Manual> = HashMap::new();
+        let mut rows = db.prepare("SELECT file, category_manual, category, favorite, note, due, due_done FROM file_meta")?;
+        let mut rows = rows.query([])?;
+        while let Some(r) = rows.next()? {
+            manual.insert(r.get(0)?, Manual { category_manual: r.get(1)?, category: r.get(2)?, favorite: r.get(3)?, note: r.get(4)?,
+                due: r.get(5)?, due_done: r.get(6)?, ..Default::default() });
+        }
+        for (table, is_tag) in [("file_tags", true), ("file_folders", false)] {
+            let mut rows = db.prepare(&format!("SELECT file, target, state FROM {table}"))?;
+            let mut rows = rows.query([])?;
+            while let Some(r) = rows.next()? {
+                let entry = manual.entry(r.get(0)?).or_default();
+                if is_tag { &mut entry.tags } else { &mut entry.folders }.push((r.get(1)?, r.get(2)?));
+            }
+        }
+        let rules = load_rules(&db)?;
+        let search = |text: &str| content_hits(&db, text);
+        let prepared: Vec<PreparedRule> = rules.iter().filter(|r| r.enabled).map(|r| PreparedRule::new(r, &search)).collect();
+        let now = now_ms();
+        let mut files = db.prepare("SELECT f.id, path, ext, kind, f.size, created, modified, cloud, missing, count(a.id)
+            FROM files f LEFT JOIN attachments a ON a.file = f.id WHERE missing < 2 GROUP BY f.id")?;
+        let mut files = files.query([])?;
+        while let Some(r) = files.next()? {
+            let path: String = r.get(1)?;
+            let file = File { id: r.get(0)?, name: file_name(&path).to_string(), fold_name: fold(file_name(&path)), fold_dir: fold(parent_dir(&path)),
+                path, ext: r.get(2)?, kind: r.get(3)?, size: r.get(4)?, created: r.get(5)?, modified: r.get(6)?, cloud: r.get(7)?,
+                missing: r.get::<_, i64>(8)? != 0, attachments: r.get(9)? };
+            let id = file.id;
+            shot.by_id.insert(id, shot.items.len());
+            shot.items.push(rules::evaluate(file, manual.get(&id), &prepared, &shot.targets, now));
+        }
+        *self.snapshot.write().unwrap() = Arc::new(shot);
+        Ok(())
+    }
+
+    fn shot(&self) -> Arc<Snapshot> { self.snapshot.read().unwrap().clone() }
+
+    /// Ändert die Datenbank, wertet neu aus und meldet die Änderung.
+    fn change<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let value = {
+            let mut db = self.db.lock().unwrap();
+            let tx = db.transaction()?;
+            let value = work(&tx)?;
+            tx.commit()?;
+            value
+        };
+        self.refresh()?;
+        (self.emit)("changed", Value::Null);
+        Ok(value)
+    }
+
+    // MARK: Befehle der Oberfläche
+
+    pub fn call(&self, command: &str, args: &Value) -> Result<Value> {
+        let id = || arg::<i64>(args, "id");
+        Ok(match command {
+            "state" => self.state()?,
+            "query" => self.query(arg(args, "query")?, arg(args, "limit")?)?,
+            "rows" => self.rows(arg(args, "offset")?, arg(args, "limit")?)?,
+            "ids" => json!(self.last.lock().unwrap().ids),
+            "item" => self.item(id()?)?,
+            "assign" => { self.assign(serde_json::from_value(args.clone())?)?; Value::Null }
+            "undo" => self.undo()?,
+            "preview" => self.preview(id()?, arg(args, "attachment")?)?,
+            "attachments" => self.attachments(&arg::<String>(args, "text")?)?,
+
+            "tag_save" => self.save_label("tags", args)?,
+            "category_save" => self.save_label("categories", args)?,
+            "tag_delete" => { let id = id()?; self.change(|db| { drop_target(db, "tag", &[id])?; exec(db, "DELETE FROM tags WHERE id=?1", id) })?; Value::Null }
+            "category_delete" => {
+                let id = id()?;
+                self.change(|db| {
+                    drop_target(db, "category", &[id])?;
+                    exec(db, "UPDATE file_meta SET category_manual=0 WHERE category=?1", id)?;
+                    exec(db, "DELETE FROM categories WHERE id=?1", id)
+                })?;
+                Value::Null
+            }
+            "folder_save" => self.save_folder(arg(args, "id")?, &arg::<String>(args, "name")?, arg(args, "parent")?)?,
+            "folder_delete" => {
+                let tree: Vec<i64> = self.shot().folder_tree(id()?).into_iter().collect();
+                self.change(|db| { drop_target(db, "folder", &tree)?; for id in &tree { exec(db, "DELETE FROM folders WHERE id=?1", *id)?; } Ok(()) })?;
+                Value::Null
+            }
+
+            "rule_save" => {
+                let mut rule: Rule = arg(args, "rule")?;
+                if rule.name.trim().is_empty() { bail!("Die Regel braucht einen Namen."); }
+                self.change(|db| {
+                    if rule.id == 0 {
+                        db.execute("INSERT INTO rules (position, body) SELECT coalesce(max(position), 0) + 1, '' FROM rules", [])?;
+                        rule.id = db.last_insert_rowid();
+                    }
+                    db.execute("UPDATE rules SET body=?2 WHERE id=?1", (rule.id, serde_json::to_string(&rule)?))?;
+                    Ok(())
+                })?;
+                json!(rule.id)
+            }
+            "rule_delete" => { let id = id()?; self.change(|db| exec(db, "DELETE FROM rules WHERE id=?1", id))?; Value::Null }
+            "rule_order" => {
+                let ids: Vec<i64> = arg(args, "ids")?;
+                self.change(|db| { for (position, id) in ids.iter().enumerate() { db.execute("UPDATE rules SET position=?2 WHERE id=?1", (id, position as i64))?; } Ok(()) })?;
+                Value::Null
+            }
+            "rule_preview" => self.rule_preview(arg(args, "rule")?)?,
+
+            "search_save" => {
+                let (name, query): (String, Query) = (arg(args, "name")?, arg(args, "query")?);
+                self.change(|db| { db.execute("INSERT INTO searches (name, body) VALUES (?1, ?2)", (name.trim(), serde_json::to_string(&query)?))?; Ok(()) })?;
+                Value::Null
+            }
+            "search_delete" => { let id = id()?; self.change(|db| exec(db, "DELETE FROM searches WHERE id=?1", id))?; Value::Null }
+
+            "source_add" => { self.add_source(&arg::<String>(args, "path")?)?; Value::Null }
+            "source_remove" => {
+                let id = id()?;
+                self.change(|db| exec(db, "DELETE FROM sources WHERE id=?1", id))?;
+                self.scan()?;
+                Value::Null
+            }
+            "scan" => { self.scan()?; Value::Null }
+            "duplicates" => self.find_duplicates()?,
+            "validate" => self.validate(arg(args, "deep")?)?,
+            "repair" => { self.repair(&arg::<String>(args, "code")?, arg(args, "ids")?)?; Value::Null }
+            "backup" => { self.snapshot_db(Path::new(&arg::<String>(args, "path")?))?; Value::Null }
+            "export" => self.export(Path::new(&arg::<String>(args, "path")?))?,
+            "log" => {
+                let db = self.db.lock().unwrap();
+                let list: Vec<Value> = db.prepare("SELECT at, text FROM log ORDER BY id DESC LIMIT 300")?
+                    .query_map([], |r| Ok(json!({"at": r.get::<_, i64>(0)?, "text": r.get::<_, String>(1)?})))?.collect::<Result<_, _>>()?;
+                json!(list)
+            }
+            "setting" => {
+                let (key, value): (String, Value) = (arg(args, "key")?, arg(args, "value")?);
+                self.db.lock().unwrap().execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value=?2", (key, value.to_string()))?;
+                Value::Null
+            }
+            other => bail!("Unbekannter Befehl {other}"),
+        })
+    }
+
+    fn state(&self) -> Result<Value> {
+        let shot = self.shot();
+        let db = self.db.lock().unwrap();
+        let list = |sql: &str, row: &dyn Fn(&rusqlite::Row) -> rusqlite::Result<Value>| -> Result<Vec<Value>> {
+            Ok(db.prepare(sql)?.query_map([], |r| row(r))?.collect::<Result<_, _>>()?)
+        };
+        let sources: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources ORDER BY path")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let (mut categories, mut tags, mut folders, mut rules, mut source_counts) =
+            (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let (mut favorites, mut unsorted, mut recent, mut missing, mut due, mut parts) = (0, 0, 0, 0, 0, 0);
+        let mut kinds: BTreeMap<&str, i64> = BTreeMap::new();
+        let now = now_ms();
+        for item in &shot.items {
+            favorites += item.favorite as i64;
+            unsorted += item.unsorted() as i64;
+            recent += (now - item.file.modified <= 30 * 86_400_000) as i64;
+            missing += item.file.missing as i64;
+            due += (item.due.is_some() && !item.due_done) as i64;
+            parts += item.file.attachments;
+            *kinds.entry(&item.file.kind).or_default() += 1;
+            if let Some(id) = item.category { *categories.entry(id).or_insert(0) += 1; }
+            for id in &item.tags { *tags.entry(*id).or_insert(0) += 1; }
+            for id in &item.rules { *rules.entry(*id).or_insert(0) += 1; }
+            for (id, dir) in &sources { if is_inside(&item.file.path, dir) { *source_counts.entry(*id).or_insert(0) += 1; } }
+            // Eine Datei zählt für ihren Ordner und jeden übergeordneten genau einmal.
+            let mut chain = HashSet::new();
+            for id in &item.folders {
+                let mut current = Some(*id);
+                while let Some(id) = current { if !chain.insert(id) { break; } current = shot.folder_parents.get(&id).copied().flatten(); }
+            }
+            for id in chain { *folders.entry(id).or_insert(0) += 1; }
+        }
+        let count = |map: &HashMap<i64, i32>, id: i64| map.get(&id).copied().unwrap_or(0);
+        let mut settings = Map::new();
+        for entry in list("SELECT key, value FROM settings", &|r| Ok(json!([r.get::<_, String>(0)?, r.get::<_, String>(1)?])))? {
+            settings.insert(entry[0].as_str().unwrap_or("").into(), serde_json::from_str(entry[1].as_str().unwrap_or("null")).unwrap_or(Value::Null));
+        }
+        let status = self.status.lock().unwrap();
+        Ok(json!({
+            "counts": {"all": shot.items.len(), "favorites": favorites, "unsorted": unsorted, "recent": recent, "missing": missing, "due": due, "attachments": parts},
+            "kinds": kinds,
+            "categories": list("SELECT id, name, color FROM categories ORDER BY name COLLATE NOCASE", &|r| { let id = r.get(0)?;
+                Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "color": r.get::<_, String>(2)?, "count": count(&categories, id)})) })?,
+            "tags": list("SELECT id, name, color FROM tags ORDER BY name COLLATE NOCASE", &|r| { let id = r.get(0)?;
+                Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "color": r.get::<_, String>(2)?, "count": count(&tags, id)})) })?,
+            "folders": list("SELECT id, name, parent FROM folders ORDER BY name COLLATE NOCASE", &|r| { let id = r.get(0)?;
+                Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "parent": r.get::<_, Option<i64>>(2)?, "count": count(&folders, id)})) })?,
+            "rules": load_rules(&db)?.into_iter().map(|rule| { let n = count(&rules, rule.id); let mut v = json!(rule); v["count"] = json!(n); v }).collect::<Vec<_>>(),
+            "searches": list("SELECT id, name, body FROM searches ORDER BY name COLLATE NOCASE", &|r| Ok(json!({"id": r.get::<_, i64>(0)?,
+                "name": r.get::<_, String>(1)?, "query": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(Value::Null)})))?,
+            "sources": sources.iter().map(|(id, path)| json!({"id": id, "path": path, "name": file_name(path), "count": count(&source_counts, *id),
+                "offline": status.offline.contains(path)})).collect::<Vec<_>>(),
+            "settings": settings,
+            "status": {"scanning": status.scanning, "index_left": status.index_left, "offline": status.offline},
+            "undo": self.undo.lock().unwrap().last().map(|u| u.label.clone()),
+            "data_dir": self.dir,
+        }))
+    }
+
+    fn query(&self, query: Query, limit: usize) -> Result<Value> {
+        let shot = self.shot();
+        let terms = query::parse(&query.text);
+        let expression = query::fts_expression(&terms.words).filter(|_| terms.words.iter().all(|w| w.chars().count() > 1));
+        let (mut content_hits, mut duplicates, mut source) = (HashSet::new(), HashMap::new(), None);
+        {
+            let db = self.db.lock().unwrap();
+            if let Some(expression) = &expression {
+                content_hits = db.prepare("SELECT rowid FROM fts WHERE fts MATCH ?1")?.query_map([expression], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            }
+            if query.scope == "duplicates" {
+                duplicates = db.prepare("SELECT id, hash FROM files WHERE missing=0 AND size > 0 AND hash IN
+                    (SELECT hash FROM files WHERE hash IS NOT NULL AND missing=0 AND size > 0 GROUP BY hash HAVING count(*) > 1)")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            }
+            if query.scope == "source" {
+                source = db.query_row("SELECT path FROM sources WHERE id=?1", [query.id], |r| r.get(0)).optional()?;
+            }
+        }
+        let context = query::Context {
+            now: now_ms(), categories: &shot.targets.categories, tags: &shot.targets.tags, folder_names: &shot.folder_names,
+            folder_tree: query.id.filter(|_| query.scope == "folder").map(|id| shot.folder_tree(id)).unwrap_or_default(),
+            source, content_hits, duplicates,
+        };
+        let hits = query::run(&shot.items, &query, &terms, &context);
+        let bytes: i64 = hits.iter().map(|i| shot.items[*i].file.size).sum();
+        *self.last.lock().unwrap() = LastResult { ids: hits.iter().map(|i| shot.items[*i].file.id).collect(), expression };
+        let rows = self.rows(0, limit)?;
+        Ok(json!({"total": hits.len(), "bytes": bytes, "rows": rows}))
+    }
+
+    fn rows(&self, offset: usize, limit: usize) -> Result<Value> {
+        let shot = self.shot();
+        let last = self.last.lock().unwrap();
+        let db = self.db.lock().unwrap();
+        let mut snippet = db.prepare_cached("SELECT snippet(fts, 0, char(1), char(2), '…', 14) FROM fts WHERE fts MATCH ?1 AND rowid = ?2")?;
+        let rows: Vec<Value> = last.ids.iter().skip(offset).take(limit.min(500)).filter_map(|id| shot.get(*id).ok()).map(|item| {
+            let mut row = summary(item);
+            if let Some(expression) = &last.expression {
+                if let Ok(text) = snippet.query_row(params![expression, item.file.id], |r| r.get::<_, String>(0)) {
+                    row["snippet"] = json!(text.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            row
+        }).collect();
+        Ok(json!(rows))
+    }
+
+    fn item(&self, id: i64) -> Result<Value> {
+        let shot = self.shot();
+        let item = shot.get(id)?;
+        let db = self.db.lock().unwrap();
+        let mut value = summary(item);
+        value["note"] = json!(item.note);
+        value["created"] = json!(item.file.created);
+        value["rule_tags"] = json!(item.rule_tags);
+        value["rule_folders"] = json!(item.rule_folders);
+        value["category_by_rule"] = json!(item.category_by_rule);
+        value["rules"] = json!(item.rules);
+        value["category_manual"] = json!(db.query_row("SELECT category_manual FROM file_meta WHERE file=?1", [id], |r| r.get::<_, bool>(0)).optional()?.unwrap_or(false));
+        value["attachments"] = json!(db.prepare("SELECT idx, name, size FROM attachments WHERE file=?1 ORDER BY idx")?
+            .query_map([id], |r| Ok(json!({"index": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "size": r.get::<_, i64>(2)?})))?
+            .collect::<Result<Vec<_>, _>>()?);
+        value["text_state"] = json!(db.query_row("SELECT indexed FROM files WHERE id=?1", [id], |r| r.get::<_, i64>(0))?);
+        Ok(value)
+    }
+
+    pub fn path_of(&self, id: i64) -> Result<PathBuf> {
+        Ok(PathBuf::from(&self.shot().get(id)?.file.path))
+    }
+
+    fn assign(&self, change: Assign) -> Result<()> {
+        if change.ids.is_empty() { return Ok(()); }
+        let label = if change.label.is_empty() { "Zuordnung".to_string() } else { change.label.clone() };
+        let shot = self.shot();
+        let undo = self.change(|db| {
+            let undo = remember(db, label.clone(), &change.ids)?;
+            for id in &change.ids {
+                let item = shot.get(*id)?;
+                for (table, add, remove, by_rule) in [("file_tags", &change.add_tags, &change.remove_tags, &item.rule_tags),
+                    ("file_folders", &change.add_folders, &change.remove_folders, &item.rule_folders)] {
+                    for target in add {
+                        db.execute(&format!("INSERT INTO {table} VALUES (?1,?2,1) ON CONFLICT DO UPDATE SET state=1"), (id, target))?;
+                    }
+                    for target in remove {
+                        // Kommt die Zuordnung aus einer Regel, gilt für diese Datei eine Ausnahme.
+                        if by_rule.contains(target) {
+                            db.execute(&format!("INSERT INTO {table} VALUES (?1,?2,-1) ON CONFLICT DO UPDATE SET state=-1"), (id, target))?;
+                        } else {
+                            db.execute(&format!("DELETE FROM {table} WHERE file=?1 AND target=?2"), (id, target))?;
+                        }
+                    }
+                }
+                let set = |column: &str, value: &dyn rusqlite::ToSql| -> Result<()> {
+                    db.execute("INSERT OR IGNORE INTO file_meta (file) VALUES (?1)", [id])?;
+                    db.execute(&format!("UPDATE file_meta SET {column}=?2 WHERE file=?1"), params![id, value])?;
+                    Ok(())
+                };
+                if let Some(category) = &change.category {
+                    set("category_manual", &(category != "auto"))?;
+                    set("category", &category.as_i64())?;
+                }
+                if let Some(favorite) = change.favorite { set("favorite", &favorite)?; }
+                if let Some(note) = &change.note { set("note", note)?; }
+                if let Some(due) = &change.due { set("due", &due.as_str())?; set("due_done", &false)?; }
+                if let Some(done) = change.due_done { set("due_done", &done)?; }
+                db.execute("DELETE FROM file_meta WHERE file=?1 AND category_manual=0 AND favorite IS NULL AND note='' AND due IS NULL", [id])?;
+            }
+            store::log(db, &format!("{label}: {}", if change.ids.len() == 1 { shot.get(change.ids[0])?.file.name.clone() } else { format!("{} Dateien", change.ids.len()) }))?;
+            Ok(undo)
+        })?;
+        let mut stack = self.undo.lock().unwrap();
+        stack.push(undo);
+        if stack.len() > 50 { stack.remove(0); }
+        Ok(())
+    }
+
+    fn undo(&self) -> Result<Value> {
+        let Some(undo) = self.undo.lock().unwrap().pop() else { return Ok(Value::Null) };
+        self.change(|db| {
+            for id in &undo.files {
+                for table in ["file_meta", "file_tags", "file_folders"] { exec(db, &format!("DELETE FROM {table} WHERE file=?1"), *id)?; }
+            }
+            // OR IGNORE: Tag, Ordner oder Datei können inzwischen gelöscht sein.
+            for m in &undo.meta {
+                db.execute("INSERT INTO file_meta SELECT ?1,?2,(SELECT id FROM categories WHERE id=?3),?4,?5,?6,?7 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
+                    params![m.0, m.1, m.2, m.3, m.4, m.5, m.6])?;
+            }
+            for (table, parent, list) in [("file_tags", "tags", &undo.tags), ("file_folders", "folders", &undo.folders)] {
+                for (file, target, state) in list {
+                    db.execute(&format!("INSERT INTO {table} SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1) AND EXISTS (SELECT 1 FROM {parent} WHERE id=?2)"),
+                        (file, target, state))?;
+                }
+            }
+            store::log(db, &format!("Rückgängig: {}", undo.label))
+        })?;
+        Ok(json!(undo.label))
+    }
+
+    fn save_label(&self, table: &str, args: &Value) -> Result<Value> {
+        let (id, name, color): (Option<i64>, String, String) = (arg(args, "id")?, arg(args, "name")?, arg(args, "color")?);
+        let name = name.trim().to_string();
+        if name.is_empty() { bail!("Bitte gib einen Namen ein."); }
+        let id = self.change(|db| {
+            let taken: Option<i64> = db.query_row(&format!("SELECT id FROM {table} WHERE name=?1 COLLATE NOCASE"), [&name], |r| r.get(0)).optional()?;
+            if taken.is_some() && taken != id { bail!("„{name}“ gibt es schon."); }
+            match id {
+                Some(id) => { db.execute(&format!("UPDATE {table} SET name=?2, color=?3 WHERE id=?1"), (id, &name, &color))?; Ok(id) }
+                None => { db.execute(&format!("INSERT INTO {table} (name, color) VALUES (?1, ?2)"), (&name, &color))?; Ok(db.last_insert_rowid()) }
+            }
+        })?;
+        Ok(json!(id))
+    }
+
+    fn save_folder(&self, id: Option<i64>, name: &str, parent: Option<i64>) -> Result<Value> {
+        let name = name.trim();
+        if name.is_empty() { bail!("Bitte gib einen Namen ein."); }
+        if let (Some(id), Some(parent)) = (id, parent) {
+            if self.shot().folder_tree(id).contains(&parent) { bail!("Ein Ordner kann nicht in sich selbst liegen."); }
+        }
+        Ok(json!(self.change(|db| Ok(match id {
+            Some(id) => { db.execute("UPDATE folders SET name=?2, parent=?3 WHERE id=?1", (id, name, parent))?; id }
+            None => { db.execute("INSERT INTO folders (name, parent) VALUES (?1, ?2)", (name, parent))?; db.last_insert_rowid() }
+        }))?))
+    }
+
+    fn rule_preview(&self, mut rule: Rule) -> Result<Value> {
+        rule.id = -1;
+        let shot = self.shot();
+        let db = self.db.lock().unwrap();
+        let search = |text: &str| content_hits(&db, text);
+        let prepared = PreparedRule::new(&rule, &search);
+        let now = now_ms();
+        let hits: Vec<&Item> = shot.items.iter().filter(|i| prepared.matches(&i.file, now)).collect();
+        Ok(json!({"total": hits.len(), "rows": hits.iter().take(100).map(|i| summary(i)).collect::<Vec<_>>()}))
+    }
+
+    pub fn add_source(&self, path: &str) -> Result<()> {
+        let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
+        if !Path::new(path).is_dir() { bail!("„{path}“ ist kein Ordner."); }
+        if let Some(outer) = self.sources()?.iter().find(|s| *s == path || is_inside(path, s)) {
+            bail!("Dieser Ordner ist über „{}“ schon enthalten.", file_name(outer));
+        }
+        self.change(|db| {
+            // Enthaltene Speicherorte gehen im neuen auf.
+            let inner: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            for (id, old) in inner { if is_inside(&old, path) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
+            db.execute("INSERT INTO sources (path) VALUES (?1)", [path])?;
+            store::log(db, &format!("Speicherort hinzugefügt: {path}"))
+        })?;
+        self.scan()
+    }
+
+    // MARK: Anzeigen
+
+    fn preview(&self, id: i64, attachment: Option<usize>) -> Result<Value> {
+        let path = self.path_of(id)?;
+        if !path.exists() { return Ok(json!({"type": "none", "reason": "Die Datei ist an ihrem Speicherort nicht mehr vorhanden."})); }
+        let ext = kind::ext_of(file_name(path.to_str().unwrap_or("")));
+        Ok(match attachment {
+            None => preview::describe(Some(&path), &ext, &format!("file/{id}"), &|| std::fs::read(&path)),
+            Some(index) => {
+                let (name, data) = mail::attachment(&std::fs::read(&path)?, index).context("Anhang nicht gefunden")?;
+                let mut value = preview::describe(None, &kind::ext_of(&name), &format!("attachment/{id}/{index}"), &|| Ok(data.clone()));
+                value["name"] = json!(name);
+                value
+            }
+        })
+    }
+
+    /// Rohdaten eines Anhangs mit Dateinamen.
+    pub fn attachment(&self, id: i64, index: usize) -> Result<(String, Vec<u8>)> {
+        mail::attachment(&std::fs::read(self.path_of(id)?)?, index).context("Anhang nicht gefunden")
+    }
+
+    pub fn thumbnail(&self, id: i64, size: u32) -> Option<PathBuf> {
+        let shot = self.shot();
+        let file = &shot.get(id).ok()?.file;
+        // Ein Vorschaubild würde iCloud-Dateien herunterladen.
+        if file.cloud || file.missing { return None; }
+        thumbs::thumbnail(&self.dir.join("vorschau"), id, Path::new(&file.path), file.modified, size)
+    }
+
+    fn attachments(&self, text: &str) -> Result<Value> {
+        let shot = self.shot();
+        let words: Vec<String> = fold(text).split_whitespace().map(str::to_string).collect();
+        let db = self.db.lock().unwrap();
+        let mut list: Vec<(i64, Value)> = db.prepare("SELECT file, idx, name, size FROM attachments")?.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+        })?.filter_map(Result::ok).filter_map(|(file, index, name, size)| {
+            let mail = &shot.get(file).ok()?.file;
+            let hay = fold(&format!("{name} {}", mail.name));
+            words.iter().all(|w| hay.contains(w)).then(|| {
+                let ext = kind::ext_of(&name);
+                (mail.modified, json!({"file": file, "index": index, "kind": kind::kind_of(&ext), "ext": ext, "name": name, "size": size, "mail": mail.name, "modified": mail.modified}))
+            })
+        }).collect();
+        // PDFs zuerst, darin die neuesten E-Mails.
+        list.sort_by_key(|(modified, v)| (v["ext"] != "pdf", -modified));
+        Ok(json!(list.into_iter().take(2000).map(|(_, v)| v).collect::<Vec<_>>()))
+    }
+
+    // MARK: Pflege
+
+    fn find_duplicates(&self) -> Result<Value> {
+        let db = self.connection()?;
+        let todo: Vec<(i64, String)> = db.prepare("SELECT id, path FROM files WHERE hash IS NULL AND missing=0 AND cloud=0 AND size > 0
+            AND size IN (SELECT size FROM files WHERE missing=0 GROUP BY size HAVING count(*) > 1)")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        for (done, (id, path)) in todo.iter().enumerate() {
+            if done % 20 == 0 { (self.emit)("progress", json!({"what": "Dubletten suchen", "done": done, "total": todo.len()})); }
+            if let Some(hash) = check::hash_file(Path::new(path)) { db.execute("UPDATE files SET hash=?2 WHERE id=?1", (id, hash))?; }
+        }
+        (self.emit)("progress", Value::Null);
+        let (groups, wasted): (i64, i64) = db.query_row("SELECT count(*), coalesce(sum(extra), 0) FROM (SELECT (count(*) - 1) * size AS extra FROM files
+            WHERE hash IS NOT NULL AND missing=0 AND size > 0 GROUP BY hash HAVING count(*) > 1)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(json!({"groups": groups, "wasted": wasted}))
+    }
+
+    fn validate(&self, deep: bool) -> Result<Value> {
+        let db = self.connection()?;
+        let report = check::run(&db, deep, &|done, total| (self.emit)("progress", json!({"what": "Prüfsummen vergleichen", "done": done, "total": total})));
+        (self.emit)("progress", Value::Null);
+        let report = report?;
+        store::log(&db, &format!("Datenbank geprüft: {}", match report.problems.len() { 0 => "keine Auffälligkeiten".into(), 1 => "1 Hinweis".into(), n => format!("{n} Hinweise") }))?;
+        Ok(json!(report))
+    }
+
+    /// Repariert nur die Datenbank. Vorher entsteht eine Sicherung.
+    fn repair(&self, code: &str, ids: Vec<i64>) -> Result<()> {
+        self.snapshot_db(&self.dir.join("sicherungen").join(format!("vor-reparatur-{}.sqlite", now_ms())))?;
+        let shot = self.shot();
+        match code {
+            "references" => self.change(|db| {
+                for (table, parent) in [("file_tags", "tags"), ("file_folders", "folders")] {
+                    db.execute(&format!("DELETE FROM {table} WHERE file NOT IN (SELECT id FROM files) OR target NOT IN (SELECT id FROM {parent})"), [])?;
+                }
+                db.execute("DELETE FROM file_meta WHERE file NOT IN (SELECT id FROM files)", [])?;
+                db.execute("DELETE FROM attachments WHERE file NOT IN (SELECT id FROM files)", [])?;
+                db.execute("UPDATE file_meta SET category=NULL, category_manual=0 WHERE category NOT IN (SELECT id FROM categories)", [])?;
+                db.execute("UPDATE folders SET parent=NULL WHERE parent NOT IN (SELECT id FROM folders)", [])?;
+                Ok(())
+            })?,
+            "folder_loop" => self.change(|db| { for id in check::looped_folders(&shot.folder_parents) { exec(db, "UPDATE folders SET parent=NULL WHERE id=?1", id)?; } Ok(()) })?,
+            "index" => {
+                self.change(|db| {
+                    db.execute_batch("DROP TABLE fts; CREATE VIRTUAL TABLE fts USING fts5(body, tokenize = 'unicode61 remove_diacritics 2'); UPDATE files SET indexed=0;")?;
+                    Ok(())
+                })?;
+                self.wake_indexer();
+            }
+            // Nur Einträge löschen, deren Datei wirklich fehlt.
+            "missing" => self.change(|db| {
+                for id in &ids {
+                    let path: Option<String> = db.query_row("SELECT path FROM files WHERE id=?1", [id], |r| r.get(0)).optional()?;
+                    if path.is_some_and(|p| Path::new(&p).symlink_metadata().is_err()) { exec(db, "DELETE FROM files WHERE id=?1", *id)?; }
+                }
+                Ok(())
+            })?,
+            "detached" => self.change(|db| { db.execute("DELETE FROM files WHERE missing=2", [])?; Ok(()) })?,
+            "silent" => self.change(|db| { for id in &ids { exec(db, "UPDATE files SET hash=NULL, indexed=0 WHERE id=?1", *id)?; } Ok(()) })?,
+            "moved" | "changed" | "new" => self.scan()?,
+            other => bail!("Keine Reparatur für {other}"),
+        }
+        store::log(&self.db.lock().unwrap(), "Datenbank repariert")
+    }
+
+    fn export(&self, target: &Path) -> Result<Value> {
+        let shot = self.shot();
+        let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+        let day = |ms: i64| chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default();
+        let ids = self.last.lock().unwrap().ids.clone();
+        let mut out = String::from("\u{feff}Name;Speicherort;Kategorie;Tags;Ordner;Größe in Byte;Geändert;Frist;Notiz\r\n");
+        for item in ids.iter().filter_map(|id| shot.get(*id).ok()) {
+            let join = |ids: &std::collections::BTreeSet<i64>, names: &HashMap<i64, String>| ids.iter().filter_map(|id| names.get(id)).cloned().collect::<Vec<_>>().join(", ");
+            let cells = [quote(&item.file.name), quote(parent_dir(&item.file.path)),
+                quote(item.category.and_then(|id| shot.targets.categories.get(&id)).map_or("", String::as_str)),
+                quote(&join(&item.tags, &shot.targets.tags)), quote(&join(&item.folders, &shot.folder_names)),
+                item.file.size.to_string(), day(item.file.modified), quote(item.due.as_deref().unwrap_or("")), quote(&item.note)];
+            out.push_str(&cells.join(";"));
+            out.push_str("\r\n");
+        }
+        std::fs::write(target, out)?;
+        Ok(json!(ids.len()))
+    }
+
+    /// Verschiebt das Original. Die App ruft dies nur nach Bestätigung im Systemdialog auf.
+    pub fn move_original(&self, id: i64, directory: &Path) -> Result<PathBuf> {
+        let from = self.path_of(id)?;
+        let to = mover::move_original(&from, directory)?;
+        let text = to.to_str().context("Ungültiger Pfad")?.to_string();
+        self.change(|db| {
+            db.execute("DELETE FROM files WHERE path=?1 AND id<>?2", (&text, id))?;
+            db.execute("UPDATE files SET path=?2 WHERE id=?1", (id, &text))?;
+            store::log(db, &format!("Original verschoben: {} → {text}", from.display()))
+        })?;
+        Ok(to)
+    }
+}
+
+fn exec(db: &Connection, sql: &str, id: i64) -> Result<()> {
+    db.execute(sql, [id])?;
+    Ok(())
+}
+
+fn summary(item: &Item) -> Value {
+    json!({"id": item.file.id, "name": item.file.name, "dir": parent_dir(&item.file.path), "ext": item.file.ext, "kind": item.file.kind,
+        "size": item.file.size, "modified": item.file.modified, "category": item.category, "tags": item.tags, "folders": item.folders,
+        "favorite": item.favorite, "due": item.due, "due_done": item.due_done, "missing": item.file.missing, "cloud": item.file.cloud,
+        "has_note": !item.note.is_empty(), "attachment_count": item.file.attachments})
+}
+
+fn load_rules(db: &Connection) -> Result<Vec<Rule>> {
+    let list: Vec<(i64, String)> = db.prepare("SELECT id, body FROM rules ORDER BY position, id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    Ok(list.into_iter().filter_map(|(id, body)| serde_json::from_str::<Rule>(&body).ok().map(|rule| Rule { id, ..rule })).collect())
+}
+
+/// Entfernt Verweise auf gelöschte Tags, Kategorien oder Ordner aus allen Regeln.
+fn drop_target(db: &Connection, kind: &str, ids: &[i64]) -> Result<()> {
+    for mut rule in load_rules(db)? {
+        let before = rule.actions.len();
+        rule.actions.retain(|a: &Action| a.kind != kind || a.target.is_none_or(|t| !ids.contains(&t)));
+        if rule.actions.len() != before { db.execute("UPDATE rules SET body=?2 WHERE id=?1", (rule.id, serde_json::to_string(&rule)?))?; }
+    }
+    Ok(())
+}
+
+fn content_hits(db: &Connection, text: &str) -> HashSet<i64> {
+    let words = query::parse(text).words;
+    let Some(expression) = query::fts_expression(&words) else { return HashSet::new() };
+    let run = || -> Result<HashSet<i64>> {
+        Ok(db.prepare_cached("SELECT rowid FROM fts WHERE fts MATCH ?1")?.query_map([expression], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    };
+    run().unwrap_or_default()
+}
+
+fn remember(db: &Connection, label: String, ids: &[i64]) -> Result<Undo> {
+    let mut undo = Undo { label, files: ids.to_vec(), meta: vec![], tags: vec![], folders: vec![] };
+    for id in ids {
+        if let Some(meta) = db.prepare_cached("SELECT file, category_manual, category, favorite, note, due, due_done FROM file_meta WHERE file=?1")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional()? { undo.meta.push(meta); }
+        for (table, list) in [("file_tags", &mut undo.tags), ("file_folders", &mut undo.folders)] {
+            for row in db.prepare_cached(&format!("SELECT file, target, state FROM {table} WHERE file=?1"))?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? { list.push(row?); }
+        }
+    }
+    Ok(undo)
+}

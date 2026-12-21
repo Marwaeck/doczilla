@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>DocZilla</title>
+<link rel="stylesheet" href="vendor/codicon.css">
+<link rel="stylesheet" href="vendor/pdfjs/pdf_viewer.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="titlebar" data-tauri-drag-region>
+  <div class="lights" data-tauri-drag-region></div>
+  <label id="searchbox"><i class="codicon codicon-search"></i>
+    <input id="search" type="search" placeholder="Suchen" autocomplete="off" spellcheck="false" aria-label="Dateien durchsuchen">
+    <kbd id="searchkeys">⇧⌘F</kbd></label>
+  <nav id="layoutbuttons" data-tauri-drag-region></nav>
+</header>
+<div id="body">
+  <nav id="activity" aria-label="Bereiche"></nav>
+  <aside id="sidebar" aria-label="Seitenleiste"></aside>
+  <div class="sash" data-sash="sidebar"></div>
+  <main id="main">
+    <div id="work">
+      <section id="list" aria-label="Dateiliste"></section>
+      <div class="sash" data-sash="list"></div>
+      <section id="editor" aria-label="Geöffnete Dokumente"></section>
+    </div>
+    <div class="sash flat" data-sash="panel"></div>
+    <section id="panel" aria-label="Unterer Bereich"></section>
+  </main>
+  <div class="sash" data-sash="inspector"></div>
+  <aside id="inspector" aria-label="Eigenschaften"></aside>
+</div>
+<footer id="status"></footer>
+<div id="overlay"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script src="vendor/highlight.min.js"></script>
+<script src="vendor/mammoth.browser.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
