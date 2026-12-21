@@ -429,6 +429,8 @@ impl Engine {
         Ok(match command {
             "state" => self.state()?,
             "query" => self.query(arg(args, "query")?, arg(args, "limit")?)?,
+            // Nebenabfrage, die die angezeigte Liste nicht verändert
+            "lookup" => self.lookup(arg(args, "query")?, arg(args, "limit")?)?,
             "rows" => self.rows(arg(args, "offset")?, arg(args, "limit")?)?,
             "ids" => json!(self.last.lock().unwrap().ids),
             "item" => self.item(id()?)?,
@@ -571,8 +573,7 @@ impl Engine {
         }))
     }
 
-    fn query(&self, query: Query, limit: usize) -> Result<Value> {
-        let shot = self.shot();
+    fn search(&self, shot: &Snapshot, query: &Query) -> Result<(Vec<usize>, Option<String>)> {
         let terms = query::parse(&query.text);
         let expression = query::fts_expression(&terms.words).filter(|_| terms.words.iter().all(|w| w.chars().count() > 1));
         let (mut content_hits, mut duplicates, mut source) = (HashSet::new(), HashMap::new(), None);
@@ -595,11 +596,22 @@ impl Engine {
             folder_tree: query.id.filter(|_| query.scope == "folder").map(|id| shot.folder_tree(id)).unwrap_or_default(),
             source, content_hits, duplicates,
         };
-        let hits = query::run(&shot.items, &query, &terms, &context);
+        Ok((query::run(&shot.items, query, &terms, &context), expression))
+    }
+
+    fn query(&self, query: Query, limit: usize) -> Result<Value> {
+        let shot = self.shot();
+        let (hits, expression) = self.search(&shot, &query)?;
         let bytes: i64 = hits.iter().map(|i| shot.items[*i].file.size).sum();
         *self.last.lock().unwrap() = LastResult { ids: hits.iter().map(|i| shot.items[*i].file.id).collect(), expression };
         let rows = self.rows(0, limit)?;
         Ok(json!({"total": hits.len(), "bytes": bytes, "rows": rows}))
+    }
+
+    fn lookup(&self, query: Query, limit: usize) -> Result<Value> {
+        let shot = self.shot();
+        let (hits, _) = self.search(&shot, &query)?;
+        Ok(json!(hits.iter().take(limit).map(|i| summary(&shot.items[*i])).collect::<Vec<_>>()))
     }
 
     fn rows(&self, offset: usize, limit: usize) -> Result<Value> {
