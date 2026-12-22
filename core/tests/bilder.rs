@@ -45,7 +45,7 @@ fn auszuege_zeigen_den_inhalt() {
     assert_eq!((&list["total"], &list["names"][1]), (&2.into(), &"zwei.txt".into()));
     assert_eq!(look(dir, "k.vcf", b"BEGIN:VCARD\n")["type"], "text");
     // Unlesbares, Leeres und Beschädigtes bekommt ein Blatt mit der Endung.
-    for (name, data) in [("b.xyz", &b"\0\x01\x02"[..]), ("leer.txt", b""), ("kaputt.zip", b"PK"), ("x.dmg", b"\0"), ("kaputt.mp3", b"\0"), ("kaputt.xlsx", b"PK"), ("kaputt.eml", b"")] {
+    for (name, data) in [("b.xyz", &b"\0\x01\x02"[..]), ("leer.txt", b""), ("kaputt.zip", b"PK"), ("x.dmg", b"\0"), ("kaputt.mp3", b"\0"), ("kaputt.xlsx", b"PK"), ("kaputt.odt", &(0..=255).collect::<Vec<u8>>()), ("kaputt.doc", &(0..=255).collect::<Vec<u8>>()), ("kaputt.eml", b"")] {
         assert_eq!(look(dir, name, data)["type"], "sheet", "{name}");
     }
 }
@@ -65,5 +65,9 @@ fn mitgelieferte_bilder_werden_genutzt() {
         assert_eq!(image::image_dimensions(made).unwrap(), *wanted, "{name}");
         assert_eq!(std::fs::read(&path).unwrap(), *data, "Original verändert");
     }
+    // Im dunklen Design zeichnet macOS RTF unlesbar, hier zählt der Auszug.
+    let letter = put(dir, "brief.rtf", b"{\\rtf1\\ansi Guten Tag}");
+    assert!(thumbnail(&cache, 8, &letter, 1, 320).is_none());
+    assert_eq!(look(dir, "brief.rtf", b"{\\rtf1\\ansi Guten Tag}")["lines"][0], "Guten Tag");
     assert!(thumbnail(&cache, 9, &put(dir, "kaputt.jpg", b"\xff\xd8\xffx"), 1, 320).is_none());
 }

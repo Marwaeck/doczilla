@@ -30,13 +30,17 @@ const RETRY: Duration = Duration::from_secs(7 * 24 * 3600);
 fn hopeless(ext: &str) -> bool {
     const PLAIN: &[&str] = &["txt", "md", "markdown", "tex", "log", "csv", "tsv"];
     /// Arten außerhalb der Dateiarten von DocZilla, die macOS zeichnen kann
-    const KNOWN: &[&str] = &["usdz", "usd", "stl", "obj", "ttf", "otf", "ttc", "sketch", "procreate", "3mf", "cbz", "orf", "rw2", "raf", "afpub"];
+    const KNOWN: &[&str] = &["usdz", "usd", "obj", "ttf", "otf", "ttc", "sketch", "procreate", "3mf", "cbz", "orf", "rw2", "raf", "afpub"];
     match kind_of(ext) {
         "mail" | "archive" | "code" => true,
         "other" => !KNOWN.contains(&ext),
         _ => PLAIN.contains(&ext),
     }
 }
+
+/// macOS zeichnet diese Arten im dunklen Design als schwarze Schrift auf dunklem Grund oder hängt ohne Titelbild bis zum Zeitlimit.
+/// Der Auszug zeigt ihren Text immer lesbar.
+const EXCERPT: &[&str] = &["rtf", "rtfd", "odt", "epub"];
 
 /// Beschädigte Dateien halten macOS bis zum Zeitlimit auf. Meist verrät sie schon der Anfang der Datei.
 fn plausible(path: &Path, ext: &str) -> bool {
@@ -45,9 +49,14 @@ fn plausible(path: &Path, ext: &str) -> bool {
     let mut head = Vec::new();
     if file.take(1024).read_to_end(&mut head).is_err() || head.is_empty() { return false; }
     let zipped = || std::fs::File::open(path).ok().is_some_and(|file| zip::ZipArchive::new(file).is_ok());
+    let old_office = head.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]);
     match ext {
+        // Alte Programme speichern unter diesen Endungen auch RTF, HTML oder reinen Text.
+        "doc" | "xls" | "ppt" => old_office || !head.contains(&0) || zipped(),
+        "ttf" | "otf" | "ttc" => [&b"\0\x01\0\0"[..], b"OTTO", b"true", b"ttcf"].iter().any(|start| head.starts_with(start)),
+        "cr2" | "nef" | "arw" | "dng" | "tif" | "tiff" => head.starts_with(b"II") || head.starts_with(b"MM"),
         "pdf" => head.windows(5).any(|part| part == b"%PDF-"),
-        "docx" | "pptx" | "xlsx" | "xlsm" | "xlsb" | "odt" | "ods" | "odp" | "pages" | "numbers" | "key" | "3mf" | "sketch" | "procreate" | "usdz" => zipped() || head.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]),
+        "docx" | "pptx" | "xlsx" | "xlsm" | "xlsb" | "odt" | "ods" | "odp" | "pages" | "numbers" | "key" | "3mf" | "sketch" | "procreate" | "usdz" => zipped() || old_office,
         "jpg" | "jpeg" => head.starts_with(&[0xff, 0xd8]),
         "png" => head.starts_with(b"\x89PNG"),
         "gif" => head.starts_with(b"GIF8"),
@@ -94,7 +103,7 @@ pub fn thumbnail(cache: &Path, id: i64, path: &Path, modified: i64, size: u32) -
     let early = size <= 400 || ext == "epub" || kind_of(&ext) == "audio";
     if early && stored() { return Some(target); }
     // Für Musik hätte macOS nur ein Notensymbol.
-    if kind_of(&ext) != "audio" && plausible(path, &ext) && native::quick_look(path, size, &target) {
+    if kind_of(&ext) != "audio" && !EXCERPT.contains(&ext.as_str()) && plausible(path, &ext) && native::quick_look(path, size, &target) {
         if ["pdf", "text", "table", "slides"].contains(&kind_of(&ext)) { on_paper(&target); }
         return Some(target);
     }
@@ -181,6 +190,8 @@ mod tests {
         let check = |name: &str, data: &[u8]| { let path = temp.path().join(name); std::fs::write(&path, data).unwrap(); plausible(&path, &ext_of(name)) };
         assert!(check("a.pdf", b"%PDF-1.7\n") && check("a.mov", b"\0\0\0\x14ftypqt  ") && check("a.rtf", b"{\\rtf1}"));
         assert!(!check("b.pdf", b"kaputt") && !check("b.docx", b"PKkaputt") && !check("b.rtf", b"") && !check("b.jpg", b"text"));
+        assert!(check("a.doc", b"{\\rtf1}") && check("a.xls", &[0xd0, 0xcf, 0x11, 0xe0, 0]) && check("a.ttf", b"\0\x01\0\0x") && check("a.cr2", b"II*\0"));
+        assert!(!check("b.doc", b"\0\x01") && !check("b.ttf", b"kaputt") && !check("b.cr2", b"\0\x01"));
     }
 
     #[test]

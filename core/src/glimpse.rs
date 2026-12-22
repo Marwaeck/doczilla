@@ -35,7 +35,7 @@ fn content(path: &Path, ext: &str, extractor: &Extractor) -> Option<Value> {
             "audio" => sound(path),
             "video" | "image" => None,
             "other" => text(&head(path)?, false),
-            _ if small && extract::supported(ext) => text(&extractor.file(path, ext).text?, false),
+            _ if small && extract::supported(ext) => text(&extractor.file(path, ext).text.filter(|text| readable(text))?, false),
             _ => None,
         },
     }
@@ -53,9 +53,13 @@ fn head(path: &Path) -> Option<String> {
             if error.error_len().is_none() { let end = error.valid_up_to(); data.truncate(end); }
         }
     }
-    let text = extract::decode(&data);
+    Some(extract::decode(&data)).filter(|text| readable(text))
+}
+
+/// Aus beschädigten Dokumenten kommt sonst Zeichensalat.
+fn readable(text: &str) -> bool {
     let odd = text.chars().filter(|c| (c.is_control() && !c.is_whitespace()) || *c == '\u{fffd}').count();
-    (odd * 50 <= text.chars().count()).then_some(text)
+    odd * 50 <= text.chars().count()
 }
 
 fn short(line: &str) -> String { line.trim_end().chars().take(WIDTH).map(|c| if c == '\t' { ' ' } else { c }).collect() }
