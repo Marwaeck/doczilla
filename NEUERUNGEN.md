@@ -1,5 +1,9 @@
 # Neuerungen
 
+## 0.3.1
+- Neues Icon „Dokument mit Biss“ für App und Menüleiste
+- Steuerexport: Umlaute in Dateinamen stimmen im ZIP jetzt auch auf anderen Systemen
+
 ## 0.3.0
 - Apple Mail: E-Mails mit Anhang erscheinen direkt aus dem Postfach, nur lesend
 - Vorschläge für Kategorie und Tags, gelernt aus deiner Ordnung und nur auf diesem Mac

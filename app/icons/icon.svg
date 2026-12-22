@@ -1,16 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#24594a"/>
-  <!-- Registerreiter als Rückenplatten -->
-  <g>
-    <path d="M640 250 L806 318 L640 402 Z" fill="#e0ae4a"/>
-    <path d="M640 388 L846 476 L640 572 Z" fill="#e07ea9"/>
-    <path d="M640 556 L820 636 L640 716 Z" fill="#75abe2"/>
+  <!-- Mac-Raster: 824er Fläche mit 100 Rand -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#D9572B"/>
+  <g transform="translate(512 512) scale(7.1) translate(-60 -60)">
+    <!-- Dokument mit Auge und Biss -->
+    <path fill-rule="evenodd" fill="#F3EFE4" d="M35.500 25H72L87 40V60H80L75 68L70 60L65 68L60 60L55 68L50 60V78H87V92.500A2.500 2.500 0 0 1 84.500 95H35.500A2.500 2.500 0 0 1 33 92.500V27.500A2.500 2.500 0 0 1 35.500 25Z M62 44a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z"/>
+    <path d="M72 25V37.500A2.500 2.500 0 0 0 74.500 40H87Z" fill="#F0B89E"/>
   </g>
-  <path d="M286 214 H586 A74 74 0 0 1 660 288 V736 A74 74 0 0 1 586 810 H286 A54 54 0 0 1 232 756 V268 A54 54 0 0 1 286 214 Z" fill="#f4f7f6"/>
-  <circle cx="352" cy="352" r="50" fill="#24594a"/>
-  <circle cx="368" cy="336" r="15" fill="#f4f7f6"/>
-  <!-- Maul aus der umgeknickten Papierkante -->
-  <path d="M232 560 L290 520 L348 560 L406 520 L464 560 L522 520 L546 537 L546 566 L522 549 L464 589 L406 549 L348 589 L290 549 L232 589 Z" fill="#24594a"/>
-  <rect x="300" y="664" width="250" height="26" rx="13" fill="#b9c9c5"/>
-  <rect x="300" y="716" width="170" height="26" rx="13" fill="#b9c9c5"/>
 </svg>
