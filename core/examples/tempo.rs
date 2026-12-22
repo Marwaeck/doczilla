@@ -6,7 +6,7 @@ use std::time::Instant;
 fn main() {
     let dir = std::env::args().nth(1).expect("Ordner angeben");
     let data = std::env::temp_dir().join(format!("doczilla-tempo-{}", std::process::id()));
-    let engine = Engine::open(&data, None, Box::new(|_, _| {})).unwrap();
+    let engine = Engine::open(&data, None, None, Box::new(|_, _| {})).unwrap();
     let time = |name: &str, work: &dyn Fn()| { let start = Instant::now(); work(); println!("{name}: {} ms", start.elapsed().as_millis()); };
     let call = |command: &str, args: serde_json::Value| engine.call(command, &args).unwrap();
     time("Einlesen", &|| engine.add_source(&dir).unwrap());

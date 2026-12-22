@@ -87,7 +87,7 @@ for (const sash of document.querySelectorAll('[data-sash]')) {
 // Statusleiste ------------------------------------------------------------------------------------
 function drawStatus() {
   if (!S.data) return;
-  const s = S.data.status, busy = S.progress ? `${S.progress.what}: ${number(S.progress.done)} von ${number(S.progress.total)}` : s.scanning ? 'Speicherorte werden eingelesen' : s.index_left ? `Inhalte werden erfasst, noch ${number(s.index_left)}` : null;
+  const s = S.data.status, busy = S.progress ? `${S.progress.what}: ${number(S.progress.done)} von ${number(S.progress.total)}` : s.scanning ? 'Speicherorte werden eingelesen' : s.index_left ? `Inhalte werden erfasst, noch ${number(s.index_left)}` : s.ocr_left ? `Texterkennung läuft, noch ${number(s.ocr_left)}` : null;
   const n = S.report?.problems.length;
   $('#status').replaceChildren(...[
     h('button', { title: 'Datenbank prüfen', onclick: () => act.validate() }, icon(S.report ? (n ? 'warning' : 'pass') : 'database'), S.report ? (n ? plural(n, 'Hinweis', 'Hinweise') : 'Datenbank in Ordnung') : 'Datenbank prüfen'),

@@ -1,4 +1,4 @@
-use crate::extract::Extractor;
+use crate::extract::{Extractor, Ocr};
 use crate::query::{self, Query};
 use crate::rules::{self, Action, File, Item, Manual, PreparedRule, Rule, Targets};
 use crate::{check, file_name, fold, is_inside, kind, mail, mover, now_ms, parent_dir, preview, scan, store, thumbs};
@@ -45,6 +45,7 @@ impl Snapshot {
 struct Status {
     scanning: bool,
     index_left: i64,
+    ocr_left: i64,
     offline: Vec<String>,
 }
 
@@ -106,7 +107,7 @@ fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
 }
 
 impl Engine {
-    pub fn open(dir: &Path, helper: Option<PathBuf>, emit: Emit) -> Result<Arc<Engine>> {
+    pub fn open(dir: &Path, helper: Option<PathBuf>, ocr: Option<Ocr>, emit: Emit) -> Result<Arc<Engine>> {
         std::fs::create_dir_all(dir)?;
         let _ = std::fs::remove_dir_all(dir.join("tmp"));
         let db = store::open(&dir.join("doczilla.sqlite"))?;
@@ -119,7 +120,7 @@ impl Engine {
             scan_lock: Default::default(),
             wake: Default::default(),
             stop: AtomicBool::new(false),
-            extractor: Extractor { helper, temp: dir.join("tmp") },
+            extractor: Extractor { helper, ocr, temp: dir.join("tmp") },
             emit,
             dir: dir.to_path_buf(),
         });
@@ -156,7 +157,7 @@ impl Engine {
 
     fn send_status(&self) {
         let status = self.status.lock().unwrap();
-        (self.emit)("status", json!({"scanning": status.scanning, "index_left": status.index_left, "offline": status.offline}));
+        (self.emit)("status", json!({"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline}));
     }
 
     fn wake_indexer(&self) {
@@ -284,7 +285,7 @@ impl Engine {
                     *wake = false;
                 }
                 Ok(_) => {
-                    let done = self.status.lock().unwrap().index_left == 0;
+                    let done = { let status = self.status.lock().unwrap(); status.index_left == 0 && status.ocr_left == 0 };
                     if done || last_refresh.elapsed() > Duration::from_secs(6) {
                         if let Err(error) = self.refresh() { self.fail(&error); }
                         (self.emit)("changed", Value::Null);
@@ -302,9 +303,10 @@ impl Engine {
     /// Erfasst den Text der nächsten Dateien. Dateien, die nur in iCloud liegen, bleiben unangetastet.
     pub fn index_batch(&self) -> Result<usize> {
         let mut db = self.connection()?;
+        let ocr = self.ocr_enabled(&db);
         let todo: Vec<(i64, String, String)> = db.prepare("SELECT id, path, ext FROM files WHERE indexed=0 AND missing=0 AND cloud=0 ORDER BY modified DESC LIMIT 24")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-        if todo.is_empty() { return Ok(0); }
+        if todo.is_empty() { return if ocr { self.ocr_next(&db) } else { Ok(0) }; }
         let queue = Mutex::new(todo.iter());
         let results = Mutex::new(Vec::new());
         std::thread::scope(|scope| {
@@ -326,6 +328,7 @@ impl Engine {
                 None if extracted.failed => 3,
                 None => 2,
             };
+            let state = if ocr && extracted.scans { 4 } else { state };
             tx.execute("DELETE FROM attachments WHERE file=?1", [id])?;
             for part in extracted.attachments.iter().filter(|a| !a.inline) {
                 tx.execute("INSERT INTO attachments (file, idx, name, size) SELECT ?1,?2,?3,?4 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
@@ -335,9 +338,68 @@ impl Engine {
         }
         let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=0 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
         tx.commit()?;
-        self.status.lock().unwrap().index_left = left;
+        let ocr_left = db.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        {
+            let mut status = self.status.lock().unwrap();
+            status.index_left = left;
+            status.ocr_left = ocr_left;
+        }
         self.send_status();
         Ok(results.len())
+    }
+
+    /// Schaltet die Warteschlange der Texterkennung um: beim Einschalten kommen alle Bilder und
+    /// PDFs ohne Text hinein, beim Ausschalten wird sie geleert.
+    fn ocr_requeue(&self, on: bool) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        if on {
+            let files: Vec<(i64, String, String)> = tx.prepare("SELECT id, ext, ext FROM files WHERE indexed=2
+                UNION ALL SELECT f.id, f.ext, a.name FROM files f JOIN attachments a ON a.file=f.id WHERE f.indexed=1")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+            for (id, ext, part) in files {
+                if self.extractor.wants_ocr(&ext) {
+                    tx.execute("UPDATE files SET indexed=4 WHERE id=?1", [id])?;
+                } else if self.extractor.wants_ocr(&crate::kind::ext_of(&part)) {
+                    // E-Mail mit PDF oder Bild: neu lesen, dabei zeigt sich, ob der Anhang ein Scan ist
+                    tx.execute("UPDATE files SET indexed=0 WHERE id=?1", [id])?;
+                }
+            }
+        } else {
+            tx.execute("UPDATE files SET indexed=CASE WHEN id IN (SELECT rowid FROM fts) THEN 1 ELSE 2 END WHERE indexed=4", [])?;
+        }
+        let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        tx.commit()?;
+        drop(db);
+        self.status.lock().unwrap().ocr_left = left;
+        self.send_status();
+        Ok(())
+    }
+
+    fn ocr_enabled(&self, db: &Connection) -> bool {
+        let setting: Option<String> = db.query_row("SELECT value FROM settings WHERE key='ocr'", [], |r| r.get(0)).optional().unwrap_or(None);
+        self.extractor.ocr.is_some() && setting.as_deref() != Some("false")
+    }
+
+    /// Erkennt den Text einer Datei. Kommt erst dran, wenn alle anderen Texte erfasst sind.
+    fn ocr_next(&self, db: &Connection) -> Result<usize> {
+        let next: Option<(i64, String, String, i64)> = db.query_row("SELECT id, path, ext, modified FROM files WHERE indexed=4 AND missing=0 AND cloud=0 ORDER BY kind='pdf' DESC, modified DESC LIMIT 1",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+        let Some((id, path, ext, modified)) = next else { return Ok(0) };
+        let text = self.extractor.recognize(Path::new(&path), &ext);
+        // Bei E-Mails steht der Nachrichtentext schon im Suchindex, der erkannte Text kommt dazu.
+        let known: Option<String> = db.query_row("SELECT body FROM fts WHERE rowid=?1", [id], |r| r.get(0)).optional()?;
+        let state = if text.is_some() || known.is_some() { 1 } else { 2 };
+        // Hat sich die Datei inzwischen geändert, wird sie ohnehin neu erfasst.
+        let current = db.execute("UPDATE files SET indexed=?2 WHERE id=?1 AND modified=?3 AND indexed=4", params![id, state, modified])? > 0;
+        if let (true, Some(text)) = (current, text) {
+            let body = known.map_or(text.clone(), |known| format!("{known}\n{text}"));
+            db.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
+            db.execute("INSERT INTO fts (rowid, body) VALUES (?1, ?2)", (id, body))?;
+        }
+        self.status.lock().unwrap().ocr_left = db.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        self.send_status();
+        Ok(1)
     }
 
     fn daily_backup(&self) {
@@ -507,7 +569,12 @@ impl Engine {
             }
             "setting" => {
                 let (key, value): (String, Value) = (arg(args, "key")?, arg(args, "value")?);
-                self.db.lock().unwrap().execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value=?2", (key, value.to_string()))?;
+                self.db.lock().unwrap().execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value=?2", (&key, value.to_string()))?;
+                if key == "ocr" {
+                    self.ocr_requeue(value != Value::Bool(false))?;
+                    self.wake_indexer();
+                }
+                (self.emit)("changed", Value::Null);
                 Value::Null
             }
             other => bail!("Unbekannter Befehl {other}"),
@@ -567,8 +634,9 @@ impl Engine {
             "sources": sources.iter().map(|(id, path)| json!({"id": id, "path": path, "name": file_name(path), "count": count(&source_counts, *id),
                 "offline": status.offline.contains(path)})).collect::<Vec<_>>(),
             "settings": settings,
-            "status": {"scanning": status.scanning, "index_left": status.index_left, "offline": status.offline},
+            "status": {"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline},
             "undo": self.undo.lock().unwrap().last().map(|u| u.label.clone()),
+            "ocr_available": self.extractor.ocr.is_some(),
             "data_dir": self.dir,
         }))
     }
@@ -760,19 +828,18 @@ impl Engine {
         Ok(json!({"total": hits.len(), "rows": hits.iter().take(100).map(|i| summary(i)).collect::<Vec<_>>()}))
     }
 
+    /// Bleibt eine Datei in DocZilla sichtbar, wenn sie in diesem Ordner liegt?
+    pub fn reach(&self, directory: &Path) -> Result<scan::Reach> {
+        Ok(scan::reach(&self.sources()?, directory.to_str().context("Ungültiger Pfad")?))
+    }
+
     pub fn add_source(&self, path: &str) -> Result<()> {
         let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
         if !Path::new(path).is_dir() { bail!("„{path}“ ist kein Ordner."); }
         if let Some(outer) = self.sources()?.iter().find(|s| *s == path || is_inside(path, s)) {
             bail!("Dieser Ordner ist über „{}“ schon enthalten.", file_name(outer));
         }
-        self.change(|db| {
-            // Enthaltene Speicherorte gehen im neuen auf.
-            let inner: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-            for (id, old) in inner { if is_inside(&old, path) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
-            db.execute("INSERT INTO sources (path) VALUES (?1)", [path])?;
-            store::log(db, &format!("Speicherort hinzugefügt: {path}"))
-        })?;
+        self.change(|db| insert_source(db, path))?;
         self.scan()
     }
 
@@ -910,17 +977,32 @@ impl Engine {
     }
 
     /// Verschiebt das Original. Die App ruft dies nur nach Bestätigung im Systemdialog auf.
-    pub fn move_original(&self, id: i64, directory: &Path) -> Result<PathBuf> {
+    /// Verschiebt ein Original. Mit `adopt` wird der Zielordner zugleich Speicherort, damit die Datei sichtbar bleibt.
+    pub fn move_original(&self, id: i64, directory: &Path, adopt: bool) -> Result<PathBuf> {
+        // Zwischen Verschieben und Eintragen darf kein Einlesen laufen, sonst gälte die Datei als verschwunden.
+        let paused = self.scan_lock.lock().unwrap();
         let from = self.path_of(id)?;
+        let adopt = adopt && self.reach(directory)? == scan::Reach::Outside;
         let to = mover::move_original(&from, directory)?;
         let text = to.to_str().context("Ungültiger Pfad")?.to_string();
         self.change(|db| {
             db.execute("DELETE FROM files WHERE path=?1 AND id<>?2", (&text, id))?;
             db.execute("UPDATE files SET path=?2 WHERE id=?1", (id, &text))?;
+            if adopt { insert_source(db, directory.to_str().context("Ungültiger Pfad")?)?; }
             store::log(db, &format!("Original verschoben: {} → {text}", from.display()))
         })?;
+        drop(paused);
+        if adopt { self.scan()?; }
         Ok(to)
     }
+}
+
+fn insert_source(db: &Connection, path: &str) -> Result<()> {
+    // Enthaltene Speicherorte gehen im neuen auf.
+    let inner: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    for (id, old) in inner { if is_inside(&old, path) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
+    db.execute("INSERT INTO sources (path) VALUES (?1)", [path])?;
+    store::log(db, &format!("Speicherort hinzugefügt: {path}"))
 }
 
 fn exec(db: &Connection, sql: &str, id: i64) -> Result<()> {

@@ -1,3 +1,4 @@
+use doczilla_core::scan::Reach;
 use doczilla_core::{check, extract, fold, kind, mail, query, Engine};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -53,9 +54,13 @@ fn lab() -> Lab {
     write("Fotos/urlaub.jpg", &vec![7; 3_000_000]);
     write("Fotos/logo.PNG", b"kein echtes Bild");
     write("Post/Abrechnung.eml", &eml());
+    write("Fotos/scan.png", b"Bild");
     write("projekt/node_modules/paket/index.js", b"nein");
     write(".versteckt", b"nein");
-    let engine = Engine::open(&base.join("Daten"), None, Box::new(|_, _| {})).unwrap();
+    let engine = Engine::open(&base.join("Daten"), None, Some(Box::new(|path: &Path| {
+        if path.extension()? == "tiff" { return Some("Heizkostenabrechnung Nebenkosten".into()); }
+        path.ends_with("scan.png").then(|| "Quittung Baumarkt Schrauben".to_string())
+    })), Box::new(|_, _| {})).unwrap();
     engine.add_source(docs.to_str().unwrap()).unwrap();
     while engine.index_batch().unwrap() > 0 {}
     engine.refresh().unwrap();
@@ -96,8 +101,8 @@ fn fingerprint(dir: &Path) -> BTreeMap<String, String> {
 #[test]
 fn liest_dateien_und_ueberspringt_verstecktes() {
     let lab = lab();
-    assert_eq!(lab.query(json!({})), ["Abrechnung.eml", "logo.PNG", "Rechnung Müller 2026.pdf", "urlaub.jpg", "Vertrag.txt"]);
-    assert_eq!(lab.query(json!({"kinds": ["image"]})), ["logo.PNG", "urlaub.jpg"]);
+    assert_eq!(lab.query(json!({})), ["Abrechnung.eml", "logo.PNG", "Rechnung Müller 2026.pdf", "scan.png", "urlaub.jpg", "Vertrag.txt"]);
+    assert_eq!(lab.query(json!({"kinds": ["image"]})), ["logo.PNG", "scan.png", "urlaub.jpg"]);
 }
 
 #[test]
@@ -107,8 +112,10 @@ fn suche_findet_name_inhalt_und_mailanhang() {
     assert_eq!(lab.query(json!({"text": "kundigung"})), ["Vertrag.txt"]);
     assert_eq!(lab.query(json!({"text": "zahnarzt"})), ["Rechnung Müller 2026.pdf"], "Text im PDF");
     assert_eq!(lab.query(json!({"text": "fernwaerme"})), ["Abrechnung.eml"], "Text im PDF-Anhang der E-Mail");
-    assert_eq!(lab.query(json!({"text": "art:bild -logo"})), ["urlaub.jpg"]);
+    assert_eq!(lab.query(json!({"text": "art:bild -logo"})), ["scan.png", "urlaub.jpg"]);
     assert_eq!(lab.query(json!({"text": "endung:pdf"})), ["Rechnung Müller 2026.pdf"]);
+    assert_eq!(lab.query(json!({"text": "schrauben"})), ["scan.png"], "erkannter Text im Bild");
+    assert_eq!((&lab.item("scan.png")["text_state"], &lab.item("logo.PNG")["text_state"]), (&json!(1), &json!(2)));
     assert!(lab.query(json!({"text": "\"' OR 1=1 --"})).is_empty());
 }
 
@@ -260,9 +267,9 @@ fn dubletten_und_verschieben_ohne_ueberschreiben() {
     assert_eq!(lab.query(json!({"scope": "duplicates"})), ["Vertrag.txt", "kopie.txt"]);
     std::fs::write(lab.docs.join("Fotos/kopie.txt"), "anderes").unwrap();
     let id = lab.id("kopie.txt");
-    assert!(lab.engine.move_original(id, &lab.docs.join("Fotos")).is_err());
+    assert!(lab.engine.move_original(id, &lab.docs.join("Fotos"), false).is_err());
     assert_eq!(std::fs::read_to_string(lab.docs.join("Fotos/kopie.txt")).unwrap(), "anderes");
-    lab.engine.move_original(id, &lab.docs.join("Post")).unwrap();
+    lab.engine.move_original(id, &lab.docs.join("Post"), false).unwrap();
     assert_eq!(lab.engine.path_of(id).unwrap(), lab.docs.join("Post/kopie.txt"));
 }
 
@@ -277,4 +284,78 @@ fn bausteine() {
     assert_eq!(sheet.rows[1], ["Müller; Söhne", "1,50"]);
     assert_eq!(extract::strip_markup("<style>x</style><p>A &amp; B</p><p>&#252;ber</p>"), "A & B\nüber");
     assert_eq!(extract::decode(&[0x4d, 0xfc, 0x6c, 0x6c]), "Müll");
+}
+
+#[test]
+fn texterkennung_laesst_sich_abschalten_und_nachholen() {
+    let lab = lab();
+    let state = |name: &str| lab.item(name)["text_state"].as_i64().unwrap();
+    lab.call("setting", json!({"key": "ocr", "value": false}));
+    let db = lab.database();
+    db.execute("DELETE FROM fts WHERE rowid=?1", [lab.id("scan.png")]).unwrap();
+    db.execute("UPDATE files SET indexed=0 WHERE id=?1", [lab.id("scan.png")]).unwrap();
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(state("scan.png"), 2, "abgeschaltet wird nichts erkannt");
+    assert!(lab.query(json!({"text": "schrauben"})).is_empty());
+
+    lab.call("setting", json!({"key": "ocr", "value": true}));
+    assert_eq!((state("scan.png"), state("Vertrag.txt")), (4, 1));
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(lab.query(json!({"text": "schrauben"})), ["scan.png"]);
+    assert!(lab.codes(false).is_empty());
+}
+
+#[test]
+fn texterkennung_liest_gescannte_mailanhaenge() {
+    let lab = lab();
+    let message = String::from_utf8(eml()).unwrap().replace("Abrechnung.pdf", "scan.tiff").replace("application/pdf", "image/tiff");
+    std::fs::write(lab.docs.join("Post/Scan.eml"), message).unwrap();
+    lab.engine.scan().unwrap();
+    assert_eq!(lab.engine.index_batch().unwrap(), 1);
+    assert_eq!(lab.item("Scan.eml")["text_state"], 4);
+    assert_eq!(lab.query(json!({"text": "anbei"})).len(), 2, "Nachrichtentext ist sofort durchsuchbar");
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(lab.query(json!({"text": "nebenkosten anbei"})), ["Scan.eml"]);
+    assert_eq!(lab.item("Scan.eml")["text_state"], 1);
+
+    lab.call("setting", json!({"key": "ocr", "value": false}));
+    lab.call("setting", json!({"key": "ocr", "value": true}));
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(lab.query(json!({"text": "nebenkosten"})), ["Scan.eml"]);
+    assert_eq!(std::fs::read_dir(lab.engine.dir.join("tmp")).map_or(0, |d| d.count()), 0, "keine Reste im Arbeitsordner");
+}
+
+#[test]
+fn verschieben_nach_ausserhalb_behaelt_die_datei() {
+    let lab = lab();
+    let outside = lab.docs.parent().unwrap().join("Woanders");
+    std::fs::create_dir_all(outside.join(".geheim")).unwrap();
+    assert_eq!(lab.engine.reach(&outside).unwrap(), Reach::Outside);
+    assert_eq!(lab.engine.reach(&lab.docs.join("Post")).unwrap(), Reach::Visible);
+    assert_eq!(lab.engine.reach(&lab.docs.join("projekt/node_modules/paket")).unwrap(), Reach::Skipped);
+
+    let id = lab.id("Vertrag.txt");
+    lab.engine.move_original(id, &outside, true).unwrap();
+    lab.engine.scan().unwrap();
+    assert_eq!(lab.id("Vertrag.txt"), id, "gleicher Eintrag, neuer Ort");
+    assert_eq!(lab.engine.path_of(id).unwrap(), outside.join("Vertrag.txt"));
+    assert_eq!(lab.engine.reach(&outside).unwrap(), Reach::Visible);
+    assert_eq!(lab.engine.reach(&outside.join(".geheim")).unwrap(), Reach::Skipped);
+    assert!(lab.codes(false).is_empty());
+}
+
+#[test]
+fn vorschaubild_fehlschlag_wird_gemerkt() {
+    let lab = lab();
+    let cache = lab.engine.dir.join("vorschau");
+    let count = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
+    assert!(lab.engine.thumbnail(lab.id("Abrechnung.eml"), 320).is_none());
+    assert_eq!(count(), 0, "E-Mails werden gar nicht erst versucht");
+    let start = std::time::Instant::now();
+    assert!(lab.engine.thumbnail(lab.id("urlaub.jpg"), 320).is_none());
+    assert_eq!(count(), 1);
+    let first = start.elapsed();
+    let start = std::time::Instant::now();
+    assert!(lab.engine.thumbnail(lab.id("urlaub.jpg"), 320).is_none());
+    assert!(start.elapsed() < std::time::Duration::from_millis(200), "zweiter Versuch ohne Wartezeit, der erste dauerte {first:?}");
 }

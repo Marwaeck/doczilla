@@ -58,7 +58,7 @@ pub fn scan(sources: &[String]) -> ScanResult {
                 if DOC_PACKAGES.contains(&ext.as_str()) {
                     walker.skip_current_dir();
                 } else {
-                    if SKIP_DIRS.contains(&name) || SKIP_PACKAGES.contains(&ext.as_str()) || path == home_library {
+                    if skipped(name, &ext) || path == home_library {
                         walker.skip_current_dir();
                     }
                     continue;
@@ -74,6 +74,33 @@ pub fn scan(sources: &[String]) -> ScanResult {
         }
     }
     result
+}
+
+fn skipped(name: &str, ext: &str) -> bool {
+    SKIP_DIRS.contains(&name) || SKIP_PACKAGES.contains(&ext)
+}
+
+/// Wo eine Datei aus diesem Ordner beim Einlesen landet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reach {
+    /// Gehört zu einem Speicherort
+    Visible,
+    /// Liegt außerhalb, ließe sich aber als Speicherort aufnehmen
+    Outside,
+    /// Wird beim Einlesen immer übergangen, etwa versteckte Ordner oder Programmpakete
+    Skipped,
+}
+
+pub fn reach(sources: &[String], directory: &str) -> Reach {
+    let Some(source) = sources.iter().find(|s| *s == directory || crate::is_inside(directory, s)) else { return Reach::Outside };
+    let home_library = std::env::var("HOME").map(|home| format!("{home}/Library")).unwrap_or_default();
+    let mut path = source.trim_end_matches('/').to_string();
+    for name in directory[path.len()..].split('/').filter(|name| !name.is_empty()) {
+        path = format!("{path}/{name}");
+        let ext = ext_of(name);
+        if name.starts_with('.') || skipped(name, &ext) || DOC_PACKAGES.contains(&ext.as_str()) || path == home_library { return Reach::Skipped; }
+    }
+    Reach::Visible
 }
 
 pub fn inspect(path: &Path) -> Option<Found> {

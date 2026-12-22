@@ -23,7 +23,7 @@ export async function drawInspector() {
   const ids = [id], category = byId('categories', item.category);
   const chip = (entry, byRule, lead, remove) => h('span.chip' + (byRule ? '.rule' : ''), { title: byRule ? 'Von einer Regel vergeben' : '', style: color(entry.color) }, lead, entry.name, h('button.x', { ariaLabel: `${entry.name} entfernen`, onclick: remove }, icon('close')));
   const note = h('textarea', { value: item.note, placeholder: 'Notiz hinzufügen', ariaLabel: 'Notiz', oninput: () => { pending = { id, note: note.value }; }, onblur: flush });
-  const states = ['Text wird noch erfasst', 'Inhalt durchsuchbar', 'Enthält keinen durchsuchbaren Text', 'Inhalt nicht lesbar'];
+  const states = ['Text wird noch erfasst', 'Inhalt durchsuchbar', 'Enthält keinen durchsuchbaren Text', 'Inhalt nicht lesbar', 'Texterkennung steht noch aus'];
   const rules = item.rules.map((r) => byId('rules', r)).filter(Boolean);
   root.replaceChildren(...[
     h('div.prop', h('div', { style: { display: 'flex', gap: '8px' } }, typeIcon(item.kind), h('h2.grow', item.name), tool(item.favorite ? 'star-full' : 'star-empty', 'Favorit', () => act.toggleFavorite([item]), item.favorite)),
