@@ -16,4 +16,12 @@ Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs
 
 ## Updates
 
-`scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/updates` ab (änderbar über `DOCZILLA_UPDATES`). Die App sucht dort nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`). Neue Version: Nummer in `app/tauri.conf.json` erhöhen und `NEUERUNGEN.md` ergänzen. Für eine Quelle im Internet, etwa GitHub, muss vorher eine eigene Signaturprüfung dazu.
+`scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/updates` ab (änderbar über `DOCZILLA_UPDATES`). `scripts/veroeffentlichen.sh` stellt dieselben zwei Dateien als Release auf GitHub bereit. Die App sucht in beiden Quellen nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`).
+
+Neue Version: Nummer in `app/tauri.conf.json` erhöhen und `NEUERUNGEN.md` ergänzen.
+
+Weil das Repository privat ist, braucht jeder Mac einmalig das Programm `gh` und `gh auth login`. Wer in dieses Repository schreiben darf, kann Updates ausliefern: Eine eigene Signatur mit Entwicklerzertifikat gibt es noch nicht.
+
+## Apple Mail
+
+DocZilla liest `~/Library/Mail` nur. macOS verlangt dafür den Festplattenvollzugriff.

@@ -50,6 +50,8 @@ pub struct File {
     pub cloud: bool,
     pub missing: bool,
     pub attachments: i64,
+    /// Nachricht aus Apple Mail
+    pub mailbox: bool,
 }
 
 /// Was der Nutzer selbst festgelegt hat. Geht jeder Regel vor.

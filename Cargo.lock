@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "doczilla"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "doczilla-core",
  "doczilla-ocr",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "doczilla-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "doczilla-ocr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "objc2",
  "objc2-core-foundation",
@@ -4150,6 +4150,7 @@ dependencies = [
  "gtk",
  "heck",
  "http",
+ "image",
  "jni",
  "libc",
  "log",

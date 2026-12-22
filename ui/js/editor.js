@@ -107,6 +107,6 @@ async function refresh() {
 on('data', refresh);
 on('tab', async () => {
   const t = activeTab();
-  if (t?.type === 'file' && !t.dir) { const item = await api('item', { id: t.id }).catch(() => null); if (item) { t.dir = item.dir; t.modified = item.modified; draw(); } }
+  if (t?.type === 'file' && !t.dir) { const item = await api('item', { id: t.id }).catch(() => null); if (item) { t.dir = item.mailbox ? 'Apple Mail' : item.dir; t.modified = item.modified; draw(); } }
 });
 export function restore() { for (const t of layout.tabs || []) openTab(t); }

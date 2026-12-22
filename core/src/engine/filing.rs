@@ -143,7 +143,9 @@ impl Engine {
             };
             let copy = entry.copy || copy_only.is_some();
             let directory = format!("{root}/{folder}/{year}");
-            let blocked = if is_inside(&file.path, &root) {
+            let blocked = if file.mailbox {
+                Some("Gehört zu Apple Mail und bleibt im Postfach.")
+            } else if is_inside(&file.path, &root) {
                 Some("Liegt schon in der Ablage.")
             } else if meta.is_none() || file.missing {
                 Some("Die Datei fehlt an ihrem Speicherort.")
@@ -207,6 +209,7 @@ impl Engine {
         // Zwischen Verschieben und Eintragen darf kein Einlesen laufen, sonst gälte die Datei als verschwunden.
         let paused = self.scan_lock.lock().unwrap();
         let from = self.path_of(id)?;
+        if from.to_str().is_some_and(kind::in_mailbox) { bail!("Diese E-Mail gehört zu Apple Mail und bleibt im Postfach."); }
         let adopt = adopt && self.reach(directory)? == scan::Reach::Outside;
         let to = directory.join(from.file_name().context("Datei hat keinen Namen")?);
         let text = |path: &Path| path.to_str().map(String::from).context("Ungültiger Pfad");
@@ -417,7 +420,7 @@ fn sync_directories<'a>(paths: impl Iterator<Item = &'a String>) {
     }
 }
 
-fn year_of(ms: i64) -> i32 {
+pub(super) fn year_of(ms: i64) -> i32 {
     use chrono::Datelike;
     chrono::DateTime::from_timestamp_millis(ms).map_or(1970, |date| date.with_timezone(&chrono::Local).year())
 }

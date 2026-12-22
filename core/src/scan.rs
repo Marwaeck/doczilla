@@ -1,4 +1,4 @@
-use crate::kind::ext_of;
+use crate::kind::{ext_of, in_mailbox};
 use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -30,6 +30,15 @@ const DOC_PACKAGES: &[&str] = &["pages", "numbers", "key", "rtfd"];
 const SKIP_PACKAGES: &[&str] = &["app", "framework", "bundle", "photoslibrary", "musiclibrary", "tvlibrary", "imovielibrary",
     "xcodeproj", "xcworkspace", "playground", "fcpbundle", "logicx", "band", "sparsebundle", "plugin", "kext", "lproj"];
 
+/// Bereiche eines Postfachs ohne Belege: Verwaltung, ausgelagerte Anhänge (kommen über ihre Nachricht), Papierkorb, Werbung, Entwürfe.
+const SKIP_MAIL: &[&str] = &["MailData", "Attachments", "Trash.mbox", "Deleted Messages.mbox", "Deleted Items.mbox", "Papierkorb.mbox", "Gelöschte Objekte.mbox",
+    "Gelöschte Elemente.mbox", "Junk.mbox", "Junk E-mail.mbox", "Junk-E-Mail.mbox", "Spam.mbox", "Spamverdacht.mbox", "Werbung.mbox", "Drafts.mbox", "Entwürfe.mbox", "Outbox.mbox"];
+
+fn skipped_mail(name: &str) -> bool {
+    let name = crate::fold(name);
+    SKIP_MAIL.iter().any(|skip| crate::fold(skip) == name)
+}
+
 /// Liest die Speicherorte ein. Hier wird nichts geschrieben.
 pub fn scan(sources: &[String]) -> ScanResult {
     let mut result = ScanResult::default();
@@ -53,6 +62,12 @@ pub fn scan(sources: &[String]) -> ScanResult {
                 if is_dir { walker.skip_current_dir(); }
                 continue;
             }
+            let mailbox = in_mailbox(path);
+            if is_dir && mailbox {
+                if skipped_mail(name) { walker.skip_current_dir(); }
+                continue;
+            }
+            if mailbox && !name.ends_with(".emlx") { continue; }
             if is_dir {
                 let ext = ext_of(name);
                 if DOC_PACKAGES.contains(&ext.as_str()) {
@@ -92,6 +107,7 @@ pub enum Reach {
 }
 
 pub fn reach(sources: &[String], directory: &str) -> Reach {
+    if in_mailbox(directory) { return Reach::Skipped; }
     let Some(source) = sources.iter().find(|s| *s == directory || crate::is_inside(directory, s)) else { return Reach::Outside };
     let home_library = std::env::var("HOME").map(|home| format!("{home}/Library")).unwrap_or_default();
     let mut path = source.trim_end_matches('/').to_string();

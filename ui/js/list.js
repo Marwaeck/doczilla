@@ -3,6 +3,8 @@ import { api, byId, categoryColor, fire, layout, on, S, saveLayout, shell, url }
 import * as act from './actions.js';
 import { openTab } from './editor.js';
 import { fileAway } from './filing.js';
+import { reviewSuggestions } from './suggest.js';
+import { taxExport } from './tax.js';
 
 const PAGE = 100;
 let rows = new Map(); // Position -> Zeile
@@ -15,7 +17,7 @@ const deep = () => S.query.text.trim().length > 0;
 const heightOf = () => (deep() ? 48 : 28);
 
 export function title() {
-  const q = S.query, names = { all: 'Alle Dateien', recent: 'Zuletzt geändert', favorites: 'Favoriten', due: 'Fristen', unsorted: 'Nicht zugeordnet', missing: 'Fehlende Dateien', duplicates: 'Dubletten' };
+  const q = S.query, names = { all: 'Alle Dateien', recent: 'Zuletzt geändert', favorites: 'Favoriten', due: 'Fristen', unsorted: 'Nicht zugeordnet', mail: 'Apple Mail', missing: 'Fehlende Dateien', duplicates: 'Dubletten' };
   if (names[q.scope]) return names[q.scope];
   if (q.scope === 'folder') return act.folderPath(byId('folders', q.id)).join(' / ') || 'Ordner';
   return byId({ category: 'categories', tag: 'tags', source: 'sources', rule: 'rules' }[q.scope], q.id)?.name || 'Dateien';
@@ -57,6 +59,7 @@ export function drawHead() {
   const pick = (placeholder, list, items) => quickPick({ placeholder, multi: true, items: items.map((i) => ({ ...i, on: q[list].includes(i.value), run: () => toggle(list, i.value) })) });
   const names = (list, source) => q[list].map((id) => byId(source, id)?.name).filter(Boolean).join(', ');
   const head = [h('div.listhead', h('h1.cut', title()), h('span.count.num', number(total)), h('span.grow'),
+    q.scope === 'unsorted' && total ? h('button.btn.slim', { onclick: reviewSuggestions }, 'Vorschläge') : null,
     q.scope === 'duplicates' ? null : tool(q.desc ? 'arrow-down' : 'arrow-up', 'Reihenfolge umkehren', () => { q.desc = !q.desc; fire('query'); }),
     tool('list-ordered', 'Sortieren nach …', (e) => menu(e, [['name', 'Name'], ['modified', 'Geändert'], ['created', 'Erstellt'], ['size', 'Größe'], ['kind', 'Art'], ['category', 'Kategorie'], ['path', 'Speicherort'], ['due', 'Frist']].map(([key, text]) => ({ icon: q.sort === key ? 'check' : 'blank', text, run: () => { q.sort = key; fire('query'); } })))),
     tool(layout.gallery ? 'list-flat' : 'layout', layout.gallery ? 'Als Liste zeigen' : 'Als Galerie zeigen', () => { layout.gallery = !layout.gallery; saveLayout(); drawHead(); paint(); }),
@@ -95,8 +98,8 @@ const events = (r, i) => ({ role: 'option', ariaSelected: String(S.selection.has
 
 function row(r, i) {
   const c = byId('categories', r.category), tall = deep();
-  return h('div.row' + (tall ? '.deep' : ''), { ...events(r, i), title: `${r.dir}/${r.name}`, style: { top: `${i * heightOf()}px`, ...color(c?.color) } }, h('i.spine'),
-    h('div', h('div.name', { style: { padding: 0 } }, typeIcon(r.kind), h('span.cut', r.name), flags(r)), tall && h('div.snip.cut', r.snippet ? marked(r.snippet) : r.dir)),
+  return h('div.row' + (tall ? '.deep' : ''), { ...events(r, i), title: r.mailbox ? r.name : r.path, style: { top: `${i * heightOf()}px`, ...color(c?.color) } }, h('i.spine'),
+    h('div', h('div.name', { style: { padding: 0 } }, typeIcon(r.kind), h('span.cut', r.name), flags(r)), tall && h('div.snip.cut', r.snippet ? marked(r.snippet) : r.mailbox ? 'Apple Mail' : r.dir)),
     h('div.c-cat', h('span.cut.soft', c?.name || '')), h('div.c-tags', h('span.chips', r.tags.map((id) => byId('tags', id)).filter(Boolean).map((t) => h('span.chip', { style: color(t.color) }, h('i.dot'), t.name)))),
     h('div.c-date.soft.num', S.query.scope === 'due' && r.due ? r.due.split('-').reverse().join('.') : day(r.modified)), h('div.c-size.soft.num', size(r.size)));
 }
@@ -164,7 +167,7 @@ function empty() {
   if (q.text || q.kinds.length || q.categories.length || q.tags.length || q.days) return h('div.empty', h('h2', 'Keine passenden Dateien'), h('p', 'Prüfe die Schreibweise oder nimm Filter heraus. Gesucht wird in Namen, Inhalten, Tags, Notizen und E-Mail-Anhängen.'),
     h('button.btn', { onclick: () => { Object.assign(q, { text: '', kinds: [], categories: [], tags: [], days: null }); $('#search').value = ''; act.setScope(q.scope, q.id); } }, 'Suche und Filter zurücksetzen'));
   const texts = { folder: ['Dieser Ordner ist leer', 'Ziehe Dateien aus einer anderen Liste hierher oder lass eine Regel ihn füllen.'], tag: ['Noch keine Datei mit diesem Tag', 'Ziehe Dateien auf den Tag in der Seitenleiste.'], category: ['Noch keine Datei in dieser Kategorie', 'Ziehe Dateien auf die Kategorie in der Seitenleiste.'],
-    favorites: ['Noch keine Favoriten', 'Markiere Dateien mit der Taste F.'], due: ['Keine offenen Fristen', 'Eine Frist setzt du rechts unter Eigenschaften.'], unsorted: ['Alles zugeordnet', 'Jede Datei hat eine Kategorie, einen Tag oder einen Ordner.'], duplicates: ['Keine Dubletten', 'Es gibt keine Dateien mit gleichem Inhalt.'] };
+    favorites: ['Noch keine Favoriten', 'Markiere Dateien mit der Taste F.'], due: ['Keine offenen Fristen', 'Eine Frist setzt du rechts unter Eigenschaften.'], mail: ['Noch keine E-Mails mit Anhang', S.data.status.index_left ? 'Das Postfach wird gerade gelesen.' : 'Sobald Apple Mail Nachrichten mit Anhang lädt, erscheinen sie hier.'], unsorted: ['Alles zugeordnet', 'Jede Datei hat eine Kategorie, einen Tag oder einen Ordner.'], duplicates: ['Keine Dubletten', 'Es gibt keine Dateien mit gleichem Inhalt.'] };
   const [head, text] = texts[q.scope] || ['Keine Dateien', S.data.status.scanning ? 'Die Speicherorte werden gerade eingelesen.' : 'Hier liegt nichts, was DocZilla anzeigen kann.'];
   return h('div.empty', h('h2', head), h('p', text));
 }
@@ -211,9 +214,9 @@ function context(e, i) {
     { icon: 'tag', text: 'Tags …', keys: 'T', run: run(act.pickTags) }, { icon: 'bookmark', text: 'Kategorie …', keys: 'K', run: run(act.pickCategory) }, { icon: 'folder', text: 'Ordner …', keys: 'O', run: run(act.pickFolders) },
     S.query.scope === 'folder' && { icon: 'close', text: 'Aus diesem Ordner nehmen', run: () => act.assign([...S.selection], { remove_folders: [S.query.id] }, 'Aus Ordner entfernt') },
     { icon: 'star-empty', text: r.favorite ? 'Kein Favorit mehr' : 'Favorit', keys: 'F', run: run(act.toggleFavorite) }, { icon: 'calendar', text: 'Frist …', run: run(act.pickDue) }, null,
-    one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(`${r.dir}/${r.name}`) }, null,
-    S.data.archive && { icon: 'archive', text: 'In Ablage verschieben …', run: run(fileAway) },
-    one && !r.missing && { icon: 'move', text: 'Original verschieben …', run: () => act.moveOriginal(r) }]);
+    one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(r.path) }, null,
+    S.data.archive && !r.mailbox && { icon: 'archive', text: 'In Ablage verschieben …', run: run(fileAway) },
+    one && !r.missing && !r.mailbox && { icon: 'move', text: 'Original verschieben …', run: () => act.moveOriginal(r) }]);
 }
 
 async function keys(e) {

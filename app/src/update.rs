@@ -1,17 +1,21 @@
-//! Hält die App aktuell. Neue Fassungen liegen als Archiv mit Beschreibung in einem Ordner auf diesem Mac.
+//! Hält die App aktuell. Neue Fassungen liegen als Archiv mit Beschreibung in einem Ordner auf diesem Mac oder als
+//! Release auf GitHub. Von GitHub kommen dieselben zwei Dateien in einen eigenen Ordner, danach ist der Weg gleich.
 //! Installiert wird nur auf Knopfdruck. Bis zum letzten Schritt bleibt die laufende Fassung unberührt.
-use doczilla_core::Result;
+use doczilla_core::{native, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const IDENTIFIER: &str = "de.doczilla.app";
 pub const MANIFEST: &str = "aktuell.json";
 /// Vom Bauskript vorgegeben, in den Einstellungen änderbar
 pub const DEFAULT_DIR: Option<&str> = option_env!("DOCZILLA_UPDATES");
+/// "Konto/Repository", vom Bauskript vorgegeben
+pub const REPO: Option<&str> = option_env!("DOCZILLA_REPO");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Update {
@@ -36,8 +40,41 @@ pub fn find(dir: &Path, current: &str) -> Result<Option<Update>> {
     if !path.exists() { return Ok(None); }
     let update: Update = serde_json::from_slice(&std::fs::read(&path)?).map_err(|e| doczilla_core::anyhow!("Die Update-Beschreibung ist nicht lesbar: {e}"))?;
     let (Some(new), Some(old)) = (numbers(&update.version), numbers(current)) else { fail!("Die Update-Beschreibung nennt keine gültige Version.") };
-    if update.file.contains('/') || update.file.starts_with('.') { fail!("Die Update-Beschreibung nennt eine ungültige Datei."); }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    if !update.file.chars().all(plain) || !update.file.starts_with(|c: char| c.is_ascii_alphanumeric()) { fail!("Die Update-Beschreibung nennt eine ungültige Datei."); }
     Ok((new > old).then_some(update))
+}
+
+/// Holt eine Datei des neuesten Releases nach `dir`. Bei privaten Repositories über das GitHub-Programm gh und dessen
+/// Anmeldung, DocZilla selbst kennt keine Zugangsdaten. Ist das Repository öffentlich, genügt curl.
+pub fn fetch(repo: &str, file: &str, dir: &Path, limit: Duration) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let target = dir.join(file);
+    let _ = std::fs::remove_file(&target);
+    // Aus dem Finder gestartet kennt eine App den Suchpfad der Shell nicht.
+    let gh = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"].iter().find(|path| Path::new(path).exists());
+    if let Some(gh) = gh {
+        let mut command = Command::new(gh);
+        command.args(["release", "download", "--repo", repo, "--pattern", file, "--clobber", "--dir"]).arg(dir).env("GH_PROMPT_DISABLED", "1");
+        if native::run(&mut command, limit).is_some() && target.is_file() { return Ok(()); }
+    }
+    let part = dir.join(format!("{file}.teil"));
+    let mut command = Command::new("/usr/bin/curl");
+    command.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o"]).arg(&part).arg(format!("https://github.com/{repo}/releases/latest/download/{file}"));
+    let loaded = native::run(&mut command, limit).is_some() && part.is_file();
+    if loaded { std::fs::rename(&part, &target)?; return Ok(()); }
+    let _ = std::fs::remove_file(&part);
+    if gh.is_none() { fail!("Für Updates von GitHub fehlt das Programm gh. Installiere es und melde dich einmal mit „gh auth login“ an."); }
+    fail!("GitHub liefert kein Update. Entweder fehlt die Verbindung, dieser Mac ist nicht mit „gh auth login“ angemeldet, oder es gibt noch keine veröffentlichte Version.")
+}
+
+/// Die höhere von zwei Fassungen. Bei Gleichstand gewinnt der Ordner, dann muss nichts geladen werden.
+pub fn newer(folder: Option<Update>, github: Option<Update>) -> Option<(Update, bool)> {
+    match (folder, github) {
+        (Some(a), Some(b)) if numbers(&b.version) > numbers(&a.version) => Some((b, true)),
+        (Some(a), _) => Some((a, false)),
+        (None, b) => b.map(|b| (b, true)),
+    }
 }
 
 /// Das Programmpaket, aus dem diese App läuft
@@ -130,6 +167,14 @@ mod tests {
         assert!(find(temp.path(), "0.9.3").is_err());
         write("neu", "a.tar.gz");
         assert!(find(temp.path(), "0.9.3").is_err());
+        write("0.10.0", "--repo");
+        assert!(find(temp.path(), "0.9.3").is_err(), "kein Schalter als Dateiname");
+        let update = |version: &str| Some(Update { version: version.into(), file: "a".into(), sha256: String::new(), notes: String::new() });
+        let pick = |a, b| newer(a, b).map(|(update, github)| (update.version, github));
+        assert_eq!(pick(update("0.9.0"), update("0.10.0")), Some(("0.10.0".into(), true)));
+        assert_eq!(pick(update("0.10.0"), update("0.10.0")), Some(("0.10.0".into(), false)));
+        assert_eq!(pick(None, update("0.2.0")), Some(("0.2.0".into(), true)));
+        assert_eq!(pick(None, None), None);
     }
 
     #[test]

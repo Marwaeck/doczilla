@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE sources (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
@@ -46,14 +46,21 @@ CREATE TABLE moves (id INTEGER PRIMARY KEY, batch INTEGER NOT NULL, label TEXT N
 CREATE INDEX moves_batch ON moves(batch);
 ";
 
+/// Betreff und Datum von E-Mails, weil Apple Mail seine Dateien nur nummeriert
+const MAILS: &str = "
+ALTER TABLE files ADD COLUMN title TEXT;
+ALTER TABLE files ADD COLUMN dated INTEGER;
+";
+
 pub fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open(path).with_context(|| format!("Datenbank {} lässt sich nicht öffnen", path.display()))?;
     db.busy_timeout(std::time::Duration::from_secs(20))?;
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {
-        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
-        1 => db.execute_batch(&format!("BEGIN; {MOVES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} {MAILS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        1 => db.execute_batch(&format!("BEGIN; {MOVES} {MAILS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        2 => db.execute_batch(&format!("BEGIN; {MAILS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
         SCHEMA_VERSION => {}
         newer => bail!("Die Datenbank stammt aus einer neueren DocZilla-Version ({newer})."),
     }

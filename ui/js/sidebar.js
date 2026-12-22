@@ -2,6 +2,7 @@ import { $, color, h, icon, menu, number, size, tool, typeIcon, day, debounce } 
 import { api, byId, fire, layout, on, S, saveLayout } from './store.js';
 import * as act from './actions.js';
 import { openTab } from './editor.js';
+import { connectMail, disconnectMail, mailbox } from './mailbox.js';
 
 const AREAS = [['files', 'files', 'Dateien'], ['rules', 'wand', 'Regeln'], ['mail', 'mail', 'E-Mail-Anhänge']];
 
@@ -53,7 +54,7 @@ function section(key, title, tools, rows, empty) {
 function files(head) {
   const d = S.data, c = d.counts;
   const library = [['all', 'Alle Dateien', 'library', c.all], ['recent', 'Zuletzt geändert', 'history', c.recent], ['favorites', 'Favoriten', 'star-full', c.favorites],
-    ['due', 'Fristen', 'calendar', c.due], ['unsorted', 'Nicht zugeordnet', 'inbox', c.unsorted], ...(c.missing ? [['missing', 'Fehlende Dateien', 'warning', c.missing]] : [])]
+    ['due', 'Fristen', 'calendar', c.due], ['unsorted', 'Nicht zugeordnet', 'inbox', c.unsorted], ...(mailbox() ? [['mail', 'Apple Mail', 'mail', c.mail]] : []), ...(c.missing ? [['missing', 'Fehlende Dateien', 'warning', c.missing]] : [])]
     .map(([scope, name, symbol, count]) => node({ scope, name, count, lead: icon(symbol), click: () => act.setScope(scope, null, scope === 'due' ? { sort: 'due', desc: false } : {}) }));
 
   const tree = (parent, depth) => d.folders.filter((f) => f.parent === parent).flatMap((f) => {
@@ -87,8 +88,8 @@ function files(head) {
     section('tags', 'Tags', tool('add', 'Neuer Tag', () => act.editLabel('tag')), d.tags.map((x) => label('tag', x, h('i.dot', { style: color(x.color) }), { add_tags: [x.id] }, `Tag „${x.name}“ vergeben`)), ['Tags lassen sich frei kombinieren. ', h('button', { onclick: () => act.editLabel('tag') }, 'Tag anlegen')]),
     d.searches.length ? section('searches', 'Gespeicherte Suchen', null, d.searches.map((s) => h('button.node', { title: s.name, onclick: () => { Object.assign(S.query, s.query); $('#search').value = s.query.text || ''; act.setScope(s.query.scope, s.query.id); },
       oncontextmenu: (e) => menu(e, [{ icon: 'trash', text: 'Suche löschen', run: () => api('search_delete', { id: s.id }) }]) }, h('span.twist'), icon('search'), h('span.cut', s.name)))) : null,
-    section('sources', 'Speicherorte', tool('add', 'Speicherort hinzufügen', act.addSource), d.sources.map((s) => node({ scope: 'source', id: s.id, name: s.name, count: s.count, off: s.offline, title: s.offline ? `${s.path} (nicht erreichbar)` : s.path, lead: icon(s.offline ? 'warning' : s.path === d.archive ? 'archive' : 'root-folder'),
-      context: (e) => menu(e, [{ icon: 'close', text: 'Aus DocZilla entfernen', run: () => api('source_remove', { id: s.id }) }]) })), [h('button', { onclick: act.addSource }, 'Speicherort hinzufügen')]))];
+    section('sources', 'Speicherorte', tool('add', 'Speicherort hinzufügen', act.addSource), d.sources.map((s) => node({ scope: 'source', id: s.id, name: s.name, count: s.count, off: s.offline, title: s.offline ? `${s.path} (nicht erreichbar)` : s.path, lead: icon(s.offline ? 'warning' : s.mailbox ? 'mail' : s.path === d.archive ? 'archive' : 'root-folder'),
+      context: (e) => menu(e, [{ icon: 'close', text: 'Aus DocZilla entfernen', run: () => (s.mailbox ? disconnectMail() : api('source_remove', { id: s.id })) }]) })), [h('button', { onclick: act.addSource }, 'Speicherort hinzufügen')]))];
 }
 
 function rules(head) {
@@ -111,7 +112,7 @@ function mail(head) {
     const parts = await api('attachments', { text: mailText });
     list.replaceChildren(...(parts.length ? parts.map((p) => h('button.node', { title: `${p.name}\naus ${p.mail}`, style: { height: '40px', 'padding-left': '14px' }, onclick: () => openTab({ type: 'attachment', id: p.file, index: p.index, title: p.name, kind: p.kind }, { preview: true }) },
       typeIcon(p.kind), h('span.grow', h('div.cut', p.name), h('div.cut.soft', { style: { 'font-size': '11.5px' } }, p.mail)), h('span.count', day(p.modified).split(' ')[0])))
-      : [h('div.sideempty', mailText ? 'Kein Anhang passt zur Suche.' : 'Hier erscheinen Anhänge aus E-Mail-Dateien (.eml, .emlx) in deinen Speicherorten. Aus Apple Mail kannst du E-Mails mit der Maus in einen Ordner im Finder ziehen.')]));
+      : [h('div.sideempty', mailText ? 'Kein Anhang passt zur Suche.' : ['Hier erscheinen Anhänge aus E-Mails in deinen Speicherorten. ', mailbox() ? 'Dein Postfach wird noch gelesen.' : h('button', { onclick: connectMail }, 'Apple Mail verbinden')])]));
   };
   load();
   return [head('E-Mail-Anhänge'), h('div', { style: { padding: '0 12px 8px' } }, h('input', { type: 'search', placeholder: 'Anhänge filtern', value: mailText, style: { width: '100%' }, oninput: debounce((e) => { mailText = e.target.value; load(); }, 150) })), list];
