@@ -3,7 +3,7 @@ import { api, byId, fire, layout, on, S, saveLayout } from './store.js';
 import * as act from './actions.js';
 import { openTab } from './editor.js';
 
-const AREAS = [['files', 'files', 'Ablage'], ['rules', 'wand', 'Regeln'], ['mail', 'mail', 'E-Mail-Anhänge']];
+const AREAS = [['files', 'files', 'Dateien'], ['rules', 'wand', 'Regeln'], ['mail', 'mail', 'E-Mail-Anhänge']];
 
 export function drawActivity() {
   const area = ([id, symbol, title]) => h('button' + (layout.sidebar && layout.side === id ? '.on' : ''), { title, ariaLabel: title, onclick: () => {
@@ -80,14 +80,14 @@ function files(head) {
   const label = (kind, entry, lead, change, text) => dropTarget(node({ scope: kind, id: entry.id, name: entry.name, count: entry.count, lead, context: (e) => menu(e, [
     { icon: 'edit', text: 'Bearbeiten …', run: () => act.editLabel(kind, entry) }, null, { icon: 'trash', text: 'Löschen …', run: () => act.deleteLabel(kind, entry) }]) }), change, text);
 
-  return [head('Ablage', tool('refresh', 'Speicherorte neu einlesen', act.rescan)), h('div.sidescroll',
+  return [head('Dateien', tool('refresh', 'Speicherorte neu einlesen', act.rescan)), h('div.sidescroll',
     section('library', 'Bibliothek', null, library),
     section('folders', 'Ordner', tool('new-folder', 'Neuer Ordner', () => act.editFolder()), tree(null, 0), ['Baue dir eine eigene Struktur. ', h('button', { onclick: () => act.editFolder() }, 'Ordner anlegen')]),
     section('categories', 'Kategorien', tool('add', 'Neue Kategorie', () => act.editLabel('category')), d.categories.map((x) => label('category', x, h('i.rider', { style: color(x.color) }), { category: x.id }, `Kategorie „${x.name}“`)), 'Noch keine Kategorien'),
     section('tags', 'Tags', tool('add', 'Neuer Tag', () => act.editLabel('tag')), d.tags.map((x) => label('tag', x, h('i.dot', { style: color(x.color) }), { add_tags: [x.id] }, `Tag „${x.name}“ vergeben`)), ['Tags lassen sich frei kombinieren. ', h('button', { onclick: () => act.editLabel('tag') }, 'Tag anlegen')]),
     d.searches.length ? section('searches', 'Gespeicherte Suchen', null, d.searches.map((s) => h('button.node', { title: s.name, onclick: () => { Object.assign(S.query, s.query); $('#search').value = s.query.text || ''; act.setScope(s.query.scope, s.query.id); },
       oncontextmenu: (e) => menu(e, [{ icon: 'trash', text: 'Suche löschen', run: () => api('search_delete', { id: s.id }) }]) }, h('span.twist'), icon('search'), h('span.cut', s.name)))) : null,
-    section('sources', 'Speicherorte', tool('add', 'Speicherort hinzufügen', act.addSource), d.sources.map((s) => node({ scope: 'source', id: s.id, name: s.name, count: s.count, off: s.offline, title: s.offline ? `${s.path} (nicht erreichbar)` : s.path, lead: icon(s.offline ? 'warning' : 'root-folder'),
+    section('sources', 'Speicherorte', tool('add', 'Speicherort hinzufügen', act.addSource), d.sources.map((s) => node({ scope: 'source', id: s.id, name: s.name, count: s.count, off: s.offline, title: s.offline ? `${s.path} (nicht erreichbar)` : s.path, lead: icon(s.offline ? 'warning' : s.path === d.archive ? 'archive' : 'root-folder'),
       context: (e) => menu(e, [{ icon: 'close', text: 'Aus DocZilla entfernen', run: () => api('source_remove', { id: s.id }) }]) })), [h('button', { onclick: act.addSource }, 'Speicherort hinzufügen')]))];
 }
 

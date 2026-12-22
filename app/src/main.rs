@@ -43,6 +43,17 @@ async fn add_source(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
     }).await
 }
 
+/// Ordner für die zentrale Ablage auswählen.
+#[tauri::command]
+async fn choose_archive(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let Some(path) = app.dialog().file().set_title("Ordner für die zentrale Ablage").blocking_pick_folder() else { return Ok(false) };
+        core.call("filing_setup", &json!({"path": path.into_path()?}))?;
+        Ok(true)
+    }).await
+}
+
 /// Vorschläge für den ersten Start.
 #[tauri::command]
 fn suggested_sources(app: AppHandle) -> Vec<Value> {
@@ -214,7 +225,7 @@ fn main() {
             let core = context.app_handle().try_state::<Arc<Engine>>().map(|core| core.inner().clone());
             std::thread::spawn(move || responder.respond(files::serve(core.as_deref(), &request)));
         })
-        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original])
+        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive])
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };

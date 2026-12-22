@@ -1,6 +1,7 @@
 import { h, plural } from './dom.js';
 import { api, layout, on, S, shell } from './store.js';
 import * as act from './actions.js';
+import { archiveOff, chooseArchive, setupArchive, showHistory } from './filing.js';
 
 export function settingsView() {
   const form = h('div.form');
@@ -11,6 +12,11 @@ export function settingsView() {
     h('h2', 'Speicherorte'),
     ...S.data.sources.map((s) => setting(s.name, `${s.path}, ${plural(s.count, 'Datei', 'Dateien')}${s.offline ? ', nicht erreichbar' : ''}`, h('button.btn', { onclick: () => api('source_remove', { id: s.id }) }, 'Entfernen'))),
     setting('Weiterer Ordner', 'DocZilla liest den Ordner samt Unterordnern und beobachtet Änderungen.', h('button.btn', { onclick: act.addSource }, 'Hinzufügen …')),
+    h('h2', 'Zentrale Ablage'),
+    ...(S.data.archive ? [setting('Ablageordner', S.data.archive, h('button.btn', { onclick: chooseArchive }, 'Anderen Ordner wählen …')),
+      setting('Verlauf', 'Zeigt jede verschobene Datei und legt sie auf Wunsch an ihren alten Ort zurück.', h('button.btn', { onclick: showHistory }, 'Verlauf zeigen')),
+      setting('Ausschalten', 'Der Ordner und alle Dateien darin bleiben, wo sie sind.', h('button.btn', { onclick: archiveOff }, 'Ausschalten …'))]
+      : [setting('Ausgeschaltet', 'Mit der Ablage kannst du ausgewählte Originale nach Vorschau und Bestätigung in einen gemeinsamen Ordner verschieben und wieder zurücklegen.', h('button.btn', { onclick: setupArchive }, 'Einschalten …'))]),
     S.data.ocr_available && h('h2', 'Suche'),
     S.data.ocr_available && setting('Texterkennung', 'Macht gescannte PDFs und Fotos von Belegen durchsuchbar, auch in E-Mail-Anhängen. Läuft vollständig auf deinem Mac, im Hintergrund.', h('input', { type: 'checkbox', ariaLabel: 'Texterkennung', checked: S.data.settings.ocr !== false, onchange: (e) => api('setting', { key: 'ocr', value: e.target.checked }) })),
     h('h2', 'Datenbank'),
@@ -19,7 +25,7 @@ export function settingsView() {
     setting('Sicherung', 'Kopie der Datenbank mit allen Tags, Ordnern, Regeln und Notizen. Täglich entsteht zusätzlich eine automatische Sicherung.', h('button.btn', { onclick: () => act.saveAs('backup') }, 'Sichern unter …')),
     setting('Ort der Datenbank', S.data.data_dir, null),
     h('h2', 'Originaldateien'),
-    h('p.soft', { style: { 'max-width': '65ch' } }, 'DocZilla liest Originale nur. Verschoben wird eine Datei ausschließlich über „Original verschieben …“ im Kontextmenü, und erst nach deiner Bestätigung.')].filter(Boolean));
+    h('p.soft', { style: { 'max-width': '65ch' } }, 'DocZilla liest Originale nur. Verschoben wird eine Datei ausschließlich, wenn du sie auswählst und das Verschieben bestätigst. Regeln, Tags und Ordner bewegen nie etwas auf der Festplatte.')].filter(Boolean));
   draw();
   on('data', () => form.isConnected && draw());
   return { node: h('div.view', h('div.scroll', form)) };
