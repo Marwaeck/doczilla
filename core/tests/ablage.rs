@@ -1,5 +1,5 @@
 //! Zentrale Ablage: Jede Datei muss mit gleichem Inhalt an den alten Ort zurückfinden, auch nach einem Absturz.
-use doczilla_core::{check, Engine};
+use doczilla_core::{check, native, Engine};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
@@ -198,4 +198,15 @@ fn alte_datenbank_wird_erweitert() {
     let engine = start(&lab.base);
     assert_eq!(engine.call("filing_history", &json!({})).unwrap(), json!([]));
     assert_eq!(engine.call("query", &json!({"query": {}, "limit": 10})).unwrap()["total"], 5);
+}
+
+#[test]
+fn lokale_dateien_gelten_nicht_als_cloud() {
+    let lab = lab();
+    // Fragt auf dem Mac auch das System. Sonst würde alles nur noch kopiert.
+    assert!(!native::in_cloud(&lab.base.join("Dokumente/Rechnung.txt")));
+    assert!(!native::in_cloud(&lab.base.join("Dokumente")));
+    assert!(!native::in_cloud(&lab.base.join("Dokumente/fehlt.txt")));
+    assert!(native::in_cloud(Path::new("/Users/x/Library/Mobile Documents/com~apple~CloudDocs/a.pdf")));
+    assert!(native::in_cloud(Path::new("/Users/x/Library/CloudStorage/Dropbox/a.pdf")));
 }
