@@ -169,3 +169,16 @@ fn steuerexport_packt_belege_und_tabelle() {
     assert!(table.contains("mit \"\"Zitat\"\"; Ende"));
     assert!(table.lines().any(|l| l.contains("weg 2020") && !l.ends_with("\"\"")), "Fehlendes steht mit Grund da");
 }
+
+#[test]
+fn steuerexport_setzt_umlaute_zusammen() {
+    // "u" und "ü" als zwei Zeichen, wie macOS sie oft speichert
+    let lab = lab(&[("Dokumente/a/Gebu\u{308}hr 2020.txt", b"eins"), ("Dokumente/b/Geb\u{fc}hr 2020.txt", b"zwei")]);
+    let ids: Vec<i64> = lab.rows("all", "").iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    let target = lab.base.join("Belege.zip");
+    lab.engine.tax_export(&target, 2020, &ids).unwrap();
+    let zip = zip::ZipArchive::new(std::fs::File::open(&target).unwrap()).unwrap();
+    let mut names: Vec<String> = zip.file_names().map(|name| name.unwrap().to_string()).filter(|name| name.ends_with(".txt")).collect();
+    names.sort();
+    assert_eq!(names, ["Belege 2020/Ohne Kategorie/Geb\u{fc}hr 2020 (2).txt", "Belege 2020/Ohne Kategorie/Geb\u{fc}hr 2020.txt"]);
+}

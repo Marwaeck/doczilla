@@ -2,6 +2,7 @@
 use super::filing::year_of;
 use super::*;
 use std::io::{Read, Write};
+use unicode_normalization::UnicodeNormalization;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 /// Jahr eines Belegs: eine Jahreszahl im Namen geht vor dem Datum der Datei.
@@ -15,9 +16,9 @@ fn receipt_year(item: &Item) -> (i32, bool) {
     named.map_or((year_of(item.file.modified), false), |year| (year, true))
 }
 
-/// Name für das ZIP, der auf jedem System gültig ist.
+/// Name für das ZIP, der auf jedem System gültig ist. macOS zerlegt Umlaute oft in zwei Zeichen, andere Systeme zeigen das falsch an.
 fn safe(name: &str) -> String {
-    let text: String = name.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '-' } else { c }).collect();
+    let text: String = name.nfc().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '-' } else { c }).collect();
     let text = text.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
     let ext = kind::ext_of(text);
     if text.chars().count() <= 120 { return if text.is_empty() { "Ohne Namen".into() } else { text.into() }; }
