@@ -1,7 +1,7 @@
 //! Kern von DocZilla: Einlesen, Zuordnungen, Regeln, Suche, Vorschau, Prüfung.
 //!
 //! Grundsatz: Originaldateien werden nur gelesen. Die einzige Ausnahme ist
-//! [`mover::move_original`], die der Nutzer im Dialog ausdrücklich bestätigt.
+//! [`mover`], die der Nutzer im Dialog ausdrücklich bestätigt.
 
 pub mod check;
 pub mod engine;
@@ -17,7 +17,7 @@ pub mod scan;
 pub mod store;
 pub mod thumbs;
 
-pub use anyhow::Result;
+pub use anyhow::{anyhow, Result};
 pub use engine::Engine;
 
 /// Vergleichsform für Suche und Regeln: klein, ohne Akzente, ß als ss.

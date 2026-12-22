@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+mod update;
 
 use doczilla_core::scan::Reach;
 use doczilla_core::{extract, native, Engine};
@@ -39,6 +40,17 @@ async fn add_source(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
         for path in paths {
             core.add_source(&path.into_path()?.to_string_lossy())?;
         }
+        Ok(true)
+    }).await
+}
+
+/// Ordner für die zentrale Ablage auswählen.
+#[tauri::command]
+async fn choose_archive(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let Some(path) = app.dialog().file().set_title("Ordner für die zentrale Ablage").blocking_pick_folder() else { return Ok(false) };
+        core.call("filing_setup", &json!({"path": path.into_path()?}))?;
         Ok(true)
     }).await
 }
@@ -154,12 +166,55 @@ async fn move_original(app: AppHandle, core: Core<'_>, id: i64) -> Result<Option
     }).await
 }
 
+fn update_dir(core: &Engine) -> Option<PathBuf> {
+    core.setting("update_dir").and_then(|dir| dir.as_str().map(PathBuf::from)).or(update::DEFAULT_DIR.map(PathBuf::from))
+}
+
+/// Aktuelle Version, Update-Ordner und die neuere Fassung, falls es eine gibt.
+#[tauri::command]
+async fn update_check(app: AppHandle, core: Core<'_>) -> Result<Value, String> {
+    let (core, version) = (core.inner().clone(), app.package_info().version.to_string());
+    background(move || {
+        let dir = update_dir(&core);
+        let found = match &dir { Some(dir) => update::find(dir, &version)?, None => None };
+        Ok(json!({"version": version, "dir": dir, "update": found, "installable": update::bundle().is_some()}))
+    }).await
+}
+
+/// Installiert die gezeigte Version und startet neu. Vorher entsteht eine Sicherung der Datenbank.
+#[tauri::command]
+async fn update_install(app: AppHandle, core: Core<'_>, version: String) -> Result<(), String> {
+    let (core, current) = (core.inner().clone(), app.package_info().version.to_string());
+    let engine = core.clone();
+    background(move || {
+        let dir = update_dir(&core).ok_or_else(|| doczilla_core::anyhow!("Es ist kein Update-Ordner festgelegt."))?;
+        let bundle = update::bundle().ok_or_else(|| doczilla_core::anyhow!("Updates gehen nur, wenn DocZilla als App gestartet wurde."))?;
+        let found = update::find(&dir, &current)?.filter(|found| found.version == version)
+            .ok_or_else(|| doczilla_core::anyhow!("Diese Version liegt nicht mehr bereit. Bitte suche noch einmal nach Updates."))?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+        core.snapshot_db(&core.dir.join("sicherungen").join(format!("vor-update-{version}-{stamp}.sqlite")))?;
+        update::install(&dir, &found, &bundle, &core.dir.join("vorige-version/DocZilla.app"))
+    }).await?;
+    engine.stop();
+    app.restart();
+}
+
+#[tauri::command]
+async fn choose_update_dir(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let Some(path) = app.dialog().file().set_title("Ordner mit neuen DocZilla-Versionen").blocking_pick_folder() else { return Ok(false) };
+        core.call("setting", &json!({"key": "update_dir", "value": path.into_path()?}))?;
+        Ok(true)
+    }).await
+}
+
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(app, id, text, true, keys);
     let line = || PredefinedMenuItem::separator(app);
     Menu::with_items(app, &[
         &Submenu::with_items(app, "DocZilla", true, &[
-            &PredefinedMenuItem::about(app, Some("Über DocZilla"), Some(AboutMetadata::default()))?, &line()?,
+            &PredefinedMenuItem::about(app, Some("Über DocZilla"), Some(AboutMetadata::default()))?, &item("update", "Nach Updates suchen …", None)?, &line()?,
             &item("settings", "Einstellungen …", Some("CmdOrCtrl+,"))?, &line()?,
             &PredefinedMenuItem::hide(app, Some("DocZilla ausblenden"))?, &PredefinedMenuItem::hide_others(app, Some("Andere ausblenden"))?, &line()?,
             &PredefinedMenuItem::quit(app, Some("DocZilla beenden"))?,
@@ -214,7 +269,7 @@ fn main() {
             let core = context.app_handle().try_state::<Arc<Engine>>().map(|core| core.inner().clone());
             std::thread::spawn(move || responder.respond(files::serve(core.as_deref(), &request)));
         })
-        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original])
+        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir])
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };
@@ -222,7 +277,7 @@ fn main() {
             let ocr = helper.clone().filter(|_| doczilla_ocr::AVAILABLE).map(|helper| Box::new(move |path: &Path| {
                 let mut command = std::process::Command::new(&helper);
                 command.arg("--ocr").arg(path);
-                native::run(&mut command, Duration::from_secs(180)).map(|data| String::from_utf8_lossy(&data).into_owned())
+                native::run(&mut command, Duration::from_secs(300)).map(|data| String::from_utf8_lossy(&data).into_owned())
             }) as extract::Ocr);
             let core = Engine::open(&dir, helper, ocr, Box::new(move |event, value| { let _ = handle.emit(event, value); }))
                 .map_err(|error| format!("{error:#}"))?;

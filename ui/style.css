@@ -259,7 +259,7 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .menu button .codicon { color: var(--soft); font-size: 15px; } .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; } .menu kbd { margin-left: auto; }
 .veil { position: fixed; inset: 0; z-index: 55; background: rgba(10, 20, 18, .35); display: grid; place-items: center; }
 .dialog { width: min(430px, 90vw); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 18px 20px; }
-.dialog h2 { font-size: 15px; margin: 0 0 8px; } .dialog p { margin: 0 0 14px; color: var(--soft); } .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } .dialog input { width: 100%; }
+.dialog h2 { font-size: 15px; margin: 0 0 8px; } .dialog p { white-space: pre-line; margin: 0 0 14px; color: var(--soft); } .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } .dialog input { width: 100%; }
 .colors { display: flex; gap: 6px; margin-top: 12px; } .colors button { width: 26px; height: 26px; border-radius: 4px; background: var(--c); } .colors .on { outline: 2px solid var(--text); outline-offset: 2px; }
 #toasts { position: fixed; right: 14px; bottom: 34px; z-index: 70; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .toast { display: flex; gap: 10px; align-items: center; max-width: 420px; background: var(--raised); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 4px; box-shadow: var(--shadow); padding: 8px 12px; } .toast.bad { border-left-color: var(--red); }
@@ -270,3 +270,17 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .matches { border: 1px solid var(--line); border-radius: 3px; max-height: 260px; overflow: auto; } .matches div { display: flex; gap: 8px; align-items: center; padding: 3px 10px; } .matches div + div { border-top: 1px solid var(--line); }
 .setting { display: grid; grid-template-columns: 1fr auto; gap: 2px 20px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); } .setting p { margin: 0; color: var(--soft); grid-column: 1; } .setting .ctl { grid-column: 2; grid-row: 1 / span 2; }
 @media (prefers-reduced-motion: no-preference) { .codicon-loading { animation: turn 1.2s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } } }
+
+/* Zentrale Ablage */
+.faint { color: var(--faint); }
+.dialog.wide { width: min(860px, 94vw); max-height: 86vh; display: flex; flex-direction: column; } .dialog.wide .actions { align-items: center; }
+.plan { overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--base); }
+.planrow { display: flex; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); } .planrow:last-child { border-bottom: 0; }
+.dialog .planrow input[type=checkbox] { width: auto; margin: 7px 0 0; align-self: flex-start; }
+.planbody { flex: 1; min-width: 0; } .planfields { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.dialog .planfields input { width: 150px; } .dialog .planfields .year { width: 58px; } .dialog .planfields .grow { width: auto; } .planfields select { width: 122px; flex: none; }
+.planrow.off .planfields, .planrow.off .planpath { opacity: .55; }
+.planpath { font-size: 12px; color: var(--soft); user-select: text; -webkit-user-select: text; }
+.planhint { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; margin-top: 3px; } .planhint .codicon { font-size: 14px; color: var(--gold); } .planhint .codicon-info { color: var(--blue); } .planhint.stop .codicon { color: var(--red); }
+.batch { padding: 6px 16px 10px; border-bottom: 1px solid var(--line); } .batchhead { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+.moved { display: flex; align-items: center; gap: 8px; padding: 3px 0; } .moved .codicon-error { color: var(--red); } .moved .btn, .batchhead .btn { min-height: 22px; padding: 1px 9px; }

@@ -2,6 +2,7 @@ import { $, color, day, dueText, h, icon, KINDS, menu, number, plural, quickPick
 import { api, byId, categoryColor, fire, layout, on, S, saveLayout, shell, url } from './store.js';
 import * as act from './actions.js';
 import { openTab } from './editor.js';
+import { fileAway } from './filing.js';
 
 const PAGE = 100;
 let rows = new Map(); // Position -> Zeile
@@ -175,7 +176,7 @@ function drawBulk() {
   bar.hidden = n < 2;
   if (n < 2) return;
   const many = async (work) => work(await fullRows());
-  bar.replaceChildren(h('span.num', `${number(n)} ausgewählt`), h('span.grow'), h('button.btn', { onclick: () => many(act.pickTags) }, 'Tags'), h('button.btn', { onclick: () => many(act.pickCategory) }, 'Kategorie'), h('button.btn', { onclick: () => many(act.pickFolders) }, 'Ordner'), h('button.btn', { onclick: () => many(act.toggleFavorite) }, icon('star-empty')));
+  bar.replaceChildren(h('span.num', `${number(n)} ausgewählt`), h('span.grow'), h('button.btn', { onclick: () => many(act.pickTags) }, 'Tags'), h('button.btn', { onclick: () => many(act.pickCategory) }, 'Kategorie'), h('button.btn', { onclick: () => many(act.pickFolders) }, 'Ordner'), S.data.archive && h('button.btn', { onclick: () => many(fileAway) }, 'Ablegen …'), h('button.btn', { onclick: () => many(act.toggleFavorite) }, icon('star-empty')));
 }
 
 /** Zeilen der Auswahl, auch wenn sie noch nicht geladen sind. */
@@ -211,6 +212,7 @@ function context(e, i) {
     S.query.scope === 'folder' && { icon: 'close', text: 'Aus diesem Ordner nehmen', run: () => act.assign([...S.selection], { remove_folders: [S.query.id] }, 'Aus Ordner entfernt') },
     { icon: 'star-empty', text: r.favorite ? 'Kein Favorit mehr' : 'Favorit', keys: 'F', run: run(act.toggleFavorite) }, { icon: 'calendar', text: 'Frist …', run: run(act.pickDue) }, null,
     one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(`${r.dir}/${r.name}`) }, null,
+    S.data.archive && { icon: 'archive', text: 'In Ablage verschieben …', run: run(fileAway) },
     one && !r.missing && { icon: 'move', text: 'Original verschieben …', run: () => act.moveOriginal(r) }]);
 }
 

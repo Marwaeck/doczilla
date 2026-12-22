@@ -3,10 +3,17 @@
 Mac-App, die lokale Dateien an einem Ort zeigt und ordnet, ohne die Originale anzufassen. Kern in Rust, Fenster über Tauri 2, Oberfläche ohne Framework.
 
 - `core/`: Einlesen, Regeln, Suche, E-Mail-Anhänge, Vorschau, Datenbankprüfung. Selbsttests: `cargo test`
+- `ocr/`: Texterkennung mit dem Vision-Framework von macOS
 - `app/`: Fenster, Menü, Dialoge, Dateiauslieferung an die Oberfläche
 - `ui/`: Oberfläche. `ui/vendor` enthält pdf.js, highlight.js, mammoth und die Codicons
 - `scripts/build-mac.sh`: baut `dist/DocZilla.app` (Rust und Command Line Tools genügen)
 
 Die Datenbank liegt in `~/Library/Application Support/de.doczilla.app/`. Zum Ausprobieren mit eigener Datenbank: `DocZilla --data ORDNER`.
 
-Grundregel: Originale werden nur gelesen. Einzige Ausnahme ist `core/src/mover.rs`, aufgerufen nach Bestätigung im Systemdialog.
+Grundregel: Originale werden nur gelesen. Einzige Ausnahme ist `core/src/mover.rs`, aufgerufen nach Bestätigung.
+
+Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs ausgeschaltet. Jede Bewegung steht vorher in der Tabelle `moves`, dadurch lässt sich ein Absturz beim nächsten Start klären und jede Datei zurücklegen. Regeln lösen nie eine Bewegung aus.
+
+## Updates
+
+`scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/updates` ab (änderbar über `DOCZILLA_UPDATES`). Die App sucht dort nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`). Neue Version: Nummer in `app/tauri.conf.json` erhöhen und `NEUERUNGEN.md` ergänzen. Für eine Quelle im Internet, etwa GitHub, muss vorher eine eigene Signaturprüfung dazu.
