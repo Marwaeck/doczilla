@@ -1,6 +1,6 @@
 [package]
 name = "doczilla-core"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 
 [dependencies]
@@ -11,6 +11,7 @@ chrono = "0.4.46"
 encoding_rs = "0.8.44"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 libc = "0.2.192"
+lofty = "0.26.0"
 mail-parser = "0.11.9"
 notify = "9.0.1"
 pdf-extract = "0.12.1"

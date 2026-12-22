@@ -142,6 +142,20 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .card { position: absolute; display: flex; flex-direction: column; padding: 6px; border-radius: 4px; }
 .card .pic { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--raised); border-left: 5px solid var(--c, var(--line)); border-radius: 2px; overflow: hidden; position: relative; }
 .card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.card video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+/* Papier bleibt auch im dunklen Modus hell, wie die Seitenbilder von PDFs. */
+.card .pic:has(.leaf) { grid-template: 100% / 100%; }
+.leaf { position: relative; box-sizing: border-box; height: calc(100% - 14px); aspect-ratio: .77; justify-self: center;
+  --blue: #2c6fb3; --berry: #a93b6c; --teal: #17807f; --violet: #7150b0; --red: #c0392f; --orange: #c5601a; --gold: #b57d0c; --soft: #586967; overflow: hidden; padding: 8px 8px 0; background: #fcfdfb; color: #2a3836; box-shadow: 0 1px 3px rgba(0, 0, 0, .28); font-size: 5.5px; line-height: 1.45; }
+.leaf .lines { white-space: pre-wrap; overflow-wrap: anywhere; }
+.leaf.code { font-family: ui-monospace, Menlo, "DejaVu Sans Mono", monospace; font-size: 4.6px; } .leaf.code .lines { white-space: pre; }
+.leaf .ext { position: absolute; right: 0; bottom: 0; padding: 2px 5px; background: #2a3836; color: #fcfdfb; font: 600 10px/1.3 system-ui, sans-serif; }
+.leaf .subject { margin-bottom: 4px; font-size: 8px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.leaf .from { color: #5b6a68; font-size: 6.5px; }
+.leaf .file { display: flex; align-items: center; gap: 2px; margin-bottom: 3px; font-size: 6.5px; } .card .pic .leaf .file .codicon { font-size: 8px; }
+.leaf.grid { aspect-ratio: 1.15; max-width: calc(100% - 12px); padding: 0; } .leaf table { width: 100%; border-collapse: collapse; }
+.leaf td { max-width: 40px; padding: 1.5px 3px; border: .5px solid #cdd6d3; overflow: hidden; white-space: nowrap; } .leaf tr:first-child td { background: #e8eeeb; font-weight: 650; }
+.leaf.blank { display: grid; place-content: center; justify-items: center; text-align: center; padding: 4px 6px 18px; font-size: 7px; } .leaf.blank .codicon { margin-bottom: 3px; }
 .card .pic .codicon { font-size: 40px; }
 .card .cap { padding: 5px 2px 0; text-align: center; }
 .card:hover { background: var(--hover); } .card.sel { background: var(--pick); }

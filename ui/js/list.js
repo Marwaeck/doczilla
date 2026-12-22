@@ -3,6 +3,7 @@ import { api, byId, categoryColor, fire, layout, on, S, saveLayout, shell, url }
 import * as act from './actions.js';
 import { openTab } from './editor.js';
 import { fileAway } from './filing.js';
+import { fill } from './glimpse.js';
 import { reviewSuggestions } from './suggest.js';
 import { taxExport } from './tax.js';
 
@@ -106,10 +107,8 @@ function row(r, i) {
 
 function card(r, i, x, y, w, high) {
   const c = byId('categories', r.category);
-  const pic = h('div.pic', typeIcon(r.kind));
-  if (!r.cloud && !r.missing) {
-    const img = h('img', { alt: '', draggable: false, onload: () => pic.replaceChildren(img), src: url(`thumb/${r.id}/320`) });
-  }
+  const pic = h('div.pic');
+  fill(pic, r);
   return h('div.card', { ...events(r, i), title: r.name, style: { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${high}px`, ...color(c?.color) } }, pic, h('div.cap.cut', r.name));
 }
 
