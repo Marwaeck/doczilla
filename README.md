@@ -13,3 +13,7 @@ Die Datenbank liegt in `~/Library/Application Support/de.doczilla.app/`. Zum Aus
 Grundregel: Originale werden nur gelesen. Einzige Ausnahme ist `core/src/mover.rs`, aufgerufen nach Bestätigung.
 
 Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs ausgeschaltet. Jede Bewegung steht vorher in der Tabelle `moves`, dadurch lässt sich ein Absturz beim nächsten Start klären und jede Datei zurücklegen. Regeln lösen nie eine Bewegung aus.
+
+## Updates
+
+`scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/updates` ab (änderbar über `DOCZILLA_UPDATES`). Die App sucht dort nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`). Neue Version: Nummer in `app/tauri.conf.json` erhöhen und `NEUERUNGEN.md` ergänzen. Für eine Quelle im Internet, etwa GitHub, muss vorher eine eigene Signaturprüfung dazu.

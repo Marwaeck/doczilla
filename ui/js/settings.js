@@ -1,6 +1,7 @@
 import { h, plural } from './dom.js';
 import { api, layout, on, S, shell } from './store.js';
 import * as act from './actions.js';
+import { checkUpdate, chooseUpdateDir, installUpdate } from './update.js';
 import { archiveOff, chooseArchive, setupArchive, showHistory } from './filing.js';
 
 export function settingsView() {
@@ -24,9 +25,16 @@ export function settingsView() {
     setting('Gründliche Prüfung', 'Liest zusätzlich jede Datei und erkennt, wenn sich ihr Inhalt unbemerkt verändert hat. Dauert bei vielen Dateien länger.', h('button.btn', { onclick: () => act.validate(true) }, 'Gründlich prüfen')),
     setting('Sicherung', 'Kopie der Datenbank mit allen Tags, Ordnern, Regeln und Notizen. Täglich entsteht zusätzlich eine automatische Sicherung.', h('button.btn', { onclick: () => act.saveAs('backup') }, 'Sichern unter …')),
     setting('Ort der Datenbank', S.data.data_dir, null),
+    h('h2', 'Updates'),
+    setting(S.update ? `Version ${S.update.version}` : 'Version', S.update?.update ? `Version ${S.update.update.version} liegt bereit.` : 'Installiert wird nur, wenn du es bestätigst.',
+      S.update?.update ? h('button.btn.main', { onclick: installUpdate }, 'Installieren …') : h('button.btn', { onclick: () => checkUpdate() }, 'Nach Updates suchen')),
+    setting('Automatisch suchen', 'Kurz nach dem Start und danach alle sechs Stunden.', h('input', { type: 'checkbox', ariaLabel: 'Automatisch nach Updates suchen', checked: S.data.settings.update_auto !== false, onchange: (e) => api('setting', { key: 'update_auto', value: e.target.checked }) })),
+    setting('Update-Ordner', S.update?.dir || 'Noch nicht festgelegt', h('button.btn', { onclick: chooseUpdateDir }, 'Ordner wählen …')),
     h('h2', 'Originaldateien'),
     h('p.soft', { style: { 'max-width': '65ch' } }, 'DocZilla liest Originale nur. Verschoben wird eine Datei ausschließlich, wenn du sie auswählst und das Verschieben bestätigst. Regeln, Tags und Ordner bewegen nie etwas auf der Festplatte.')].filter(Boolean));
   draw();
   on('data', () => form.isConnected && draw());
+  on('update', () => form.isConnected && draw());
+  if (!S.update) checkUpdate(true);
   return { node: h('div.view', h('div.scroll', form)) };
 }

@@ -166,6 +166,11 @@ impl Engine {
         (self.emit)("status", json!({"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline}));
     }
 
+    pub fn setting(&self, key: &str) -> Option<Value> {
+        let value: Option<String> = self.db.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional().ok()?;
+        serde_json::from_str(&value?).ok()
+    }
+
     fn wake_indexer(&self) {
         *self.wake.0.lock().unwrap() = true;
         self.wake.1.notify_all();
@@ -422,7 +427,7 @@ impl Engine {
         for path in old.iter().rev().skip(14) { let _ = std::fs::remove_file(path); }
     }
 
-    fn snapshot_db(&self, target: &Path) -> Result<()> {
+    pub fn snapshot_db(&self, target: &Path) -> Result<()> {
         if let Some(dir) = target.parent() { std::fs::create_dir_all(dir)?; }
         self.db.lock().unwrap().execute("VACUUM INTO ?1", [target.to_str().context("Ungültiger Pfad")?])?;
         Ok(())

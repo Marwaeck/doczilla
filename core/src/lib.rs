@@ -17,7 +17,7 @@ pub mod scan;
 pub mod store;
 pub mod thumbs;
 
-pub use anyhow::Result;
+pub use anyhow::{anyhow, Result};
 pub use engine::Engine;
 
 /// Vergleichsform für Suche und Regeln: klein, ohne Akzente, ß als ss.

@@ -1032,20 +1032,24 @@ dependencies = [
 
 [[package]]
 name = "doczilla"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "doczilla-core",
  "doczilla-ocr",
+ "libc",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tempfile",
 ]
 
 [[package]]
 name = "doczilla-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1070,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "doczilla-ocr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "objc2",
  "objc2-core-foundation",

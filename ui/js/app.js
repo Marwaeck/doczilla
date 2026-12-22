@@ -6,6 +6,7 @@ import { drawInspector } from './inspector.js';
 import { closeActive, cycle, draw as drawEditor, findInDocument, openTab, restore, splitActive } from './editor.js';
 import './sidebar.js';
 import { drawPanel } from './panel.js';
+import { checkUpdate, installUpdate, watchUpdates } from './update.js';
 import { fileAway, setupArchive, showHistory } from './filing.js';
 
 const mac = /Mac/.test(navigator.platform);
@@ -23,6 +24,7 @@ const COMMANDS = {
   duplicates: ['Dubletten suchen', 'copy', act.findDuplicates], backup: ['Datenbank sichern …', 'save-as', () => act.saveAs('backup')], export: ['Aktuelle Liste als CSV exportieren …', 'export', () => act.saveAs('export')],
   file_away: ['Auswahl in Ablage verschieben …', 'archive', async () => (S.data.archive || await setupArchive()) && (S.selection.size ? fileAway(await list.fullRows()) : toast('Wähle zuerst Dateien in der Liste aus.'))],
   moves: ['Verlauf der verschobenen Dateien', 'history', showHistory],
+  update: ['Nach Updates suchen', 'cloud-download', () => checkUpdate()],
   save_search: ['Suche speichern', 'save', act.saveSearch], undo: ['Letzte Zuordnung rückgängig machen', 'discard', act.undo, '⌘Z'], settings: ['Einstellungen', 'settings-gear', () => openTab({ type: 'settings' }), '⌘,'],
   sidebar: ['Seitenleiste ein- oder ausblenden', 'layout-sidebar-left', toggle('sidebar'), '⌘B'], inspector: ['Eigenschaften ein- oder ausblenden', 'layout-sidebar-right', toggle('inspector'), '⌘I'], panel: ['Unteren Bereich ein- oder ausblenden', 'layout-panel', toggle('panel'), '⌘J'],
   split: ['Ansicht teilen', 'split-horizontal', splitActive, '⌥⌘S'], focus_mode: ['Nur Dokument zeigen', 'screen-full', () => document.body.classList.toggle('focus-mode'), '⇧⌘D'], close_tab: ['Tab schließen', 'close', closeActive, '⌘W'],
@@ -95,6 +97,7 @@ function drawStatus() {
   $('#status').replaceChildren(...[
     h('button', { title: 'Datenbank prüfen', onclick: () => act.validate() }, icon(S.report ? (n ? 'warning' : 'pass') : 'database'), S.report ? (n ? plural(n, 'Hinweis', 'Hinweise') : 'Datenbank in Ordnung') : 'Datenbank prüfen'),
     busy && h('span', icon('loading'), busy), s.offline.length ? h('button', { onclick: () => act.validate() }, icon('warning'), `${plural(s.offline.length, 'Speicherort', 'Speicherorte')} nicht erreichbar`) : null, h('span.grow'),
+    S.update?.update && h('button', { title: 'Neue Version ansehen', onclick: installUpdate }, icon('cloud-download'), `Version ${S.update.update.version} installieren`),
     S.data.undo && h('button', { title: 'Rückgängig machen', onclick: act.undo }, icon('discard'), S.data.undo), h('span.num', list.summaryText()),
     h('button', { title: 'DocZilla liest deine Dateien nur. Verschieben geht ausschließlich über „Original verschieben …“.', onclick: () => openTab({ type: 'settings' }) }, icon('lock'), 'Originale geschützt')].filter(Boolean));
 }
@@ -127,3 +130,4 @@ await reload();
 drawEditor(); restore(); drawPanel(); drawInspector();
 list.focusList();
 document.body.dataset.ready = 'true';
+watchUpdates();
