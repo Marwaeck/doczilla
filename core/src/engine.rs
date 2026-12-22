@@ -1,7 +1,7 @@
 use crate::extract::{Extractor, Ocr};
 use crate::query::{self, Query};
 use crate::rules::{self, Action, File, Item, Manual, PreparedRule, Rule, Targets};
-use crate::{check, file_name, fold, is_inside, kind, mail, mover, now_ms, parent_dir, preview, scan, store, thumbs};
+use crate::{check, file_name, fold, is_inside, kind, mail, now_ms, parent_dir, preview, scan, store, thumbs};
 use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
+
+mod filing;
 
 type Emit = Box<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -76,6 +78,8 @@ pub struct Engine {
     stop: AtomicBool,
     extractor: Extractor,
     emit: Emit,
+    /// Nur für Tests: bricht nach so vielen Dateien ab, als wäre die App mitten im Vorgang abgestürzt.
+    pub interrupt: Mutex<Option<usize>>,
 }
 
 /// Unterscheidet "nicht angegeben" von "null".
@@ -123,7 +127,9 @@ impl Engine {
             extractor: Extractor { helper, ocr, temp: dir.join("tmp") },
             emit,
             dir: dir.to_path_buf(),
+            interrupt: Default::default(),
         });
+        engine.recover()?;
         engine.daily_backup();
         engine.refresh()?;
         Ok(engine)
@@ -322,6 +328,10 @@ impl Engine {
         let results = results.into_inner().unwrap();
         let tx = db.transaction()?;
         for (id, extracted) in &results {
+            // Inzwischen verschoben: Der Leseversuch am alten Ort sagt nichts, die Datei kommt gleich wieder dran.
+            let read_from = todo.iter().find(|(file, _, _)| file == id).map(|(_, path, _)| path);
+            let current: Option<String> = tx.query_row("SELECT path FROM files WHERE id=?1", [id], |r| r.get(0)).optional()?;
+            if extracted.failed && current.is_some() && current.as_ref() != read_from { continue; }
             tx.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
             let state = match &extracted.text {
                 Some(text) => { tx.execute("INSERT INTO fts (rowid, body) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", (id, text))?; 1 }
@@ -551,10 +561,17 @@ impl Engine {
             "source_add" => { self.add_source(&arg::<String>(args, "path")?)?; Value::Null }
             "source_remove" => {
                 let id = id()?;
+                self.guard_archive(id)?;
                 self.change(|db| exec(db, "DELETE FROM sources WHERE id=?1", id))?;
                 self.scan()?;
                 Value::Null
             }
+            "filing_setup" => self.filing_setup(&arg::<String>(args, "path")?)?,
+            "filing_off" => self.filing_off()?,
+            "filing_plan" => json!(self.filing_plan(&arg::<Vec<filing::Entry>>(args, "entries")?)?),
+            "filing_run" => json!(self.filing_run(arg(args, "entries")?)?),
+            "filing_return" => json!(self.filing_return(arg(args, "moves")?)?),
+            "filing_history" => self.filing_history()?,
             "scan" => { self.scan()?; Value::Null }
             "duplicates" => self.find_duplicates()?,
             "validate" => self.validate(arg(args, "deep")?)?,
@@ -636,6 +653,8 @@ impl Engine {
             "settings": settings,
             "status": {"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline},
             "undo": self.undo.lock().unwrap().last().map(|u| u.label.clone()),
+            "archive": archive_of(&db)?,
+            "archive_default": std::env::var("HOME").map(|home| format!("{home}/DocZilla-Ablage")).unwrap_or_default(),
             "ocr_available": self.extractor.ocr.is_some(),
             "data_dir": self.dir,
         }))
@@ -975,26 +994,12 @@ impl Engine {
         std::fs::write(target, out)?;
         Ok(json!(ids.len()))
     }
+}
 
-    /// Verschiebt das Original. Die App ruft dies nur nach Bestätigung im Systemdialog auf.
-    /// Verschiebt ein Original. Mit `adopt` wird der Zielordner zugleich Speicherort, damit die Datei sichtbar bleibt.
-    pub fn move_original(&self, id: i64, directory: &Path, adopt: bool) -> Result<PathBuf> {
-        // Zwischen Verschieben und Eintragen darf kein Einlesen laufen, sonst gälte die Datei als verschwunden.
-        let paused = self.scan_lock.lock().unwrap();
-        let from = self.path_of(id)?;
-        let adopt = adopt && self.reach(directory)? == scan::Reach::Outside;
-        let to = mover::move_original(&from, directory)?;
-        let text = to.to_str().context("Ungültiger Pfad")?.to_string();
-        self.change(|db| {
-            db.execute("DELETE FROM files WHERE path=?1 AND id<>?2", (&text, id))?;
-            db.execute("UPDATE files SET path=?2 WHERE id=?1", (id, &text))?;
-            if adopt { insert_source(db, directory.to_str().context("Ungültiger Pfad")?)?; }
-            store::log(db, &format!("Original verschoben: {} → {text}", from.display()))
-        })?;
-        drop(paused);
-        if adopt { self.scan()?; }
-        Ok(to)
-    }
+/// Ordner der zentralen Ablage. Ohne Eintrag ist sie ausgeschaltet.
+fn archive_of(db: &Connection) -> Result<Option<String>> {
+    let value: Option<String> = db.query_row("SELECT value FROM settings WHERE key='archive'", [], |r| r.get(0)).optional()?;
+    Ok(value.and_then(|value| serde_json::from_str(&value).ok()).flatten())
 }
 
 fn insert_source(db: &Connection, path: &str) -> Result<()> {

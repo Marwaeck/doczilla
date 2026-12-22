@@ -10,6 +10,7 @@ calamine = { version = "0.40.0", features = ["chrono"] }
 chrono = "0.4.46"
 encoding_rs = "0.8.44"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
+libc = "0.2.192"
 mail-parser = "0.11.9"
 notify = "9.0.1"
 pdf-extract = "0.12.1"
@@ -23,3 +24,6 @@ zip = "9.10.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString"] }

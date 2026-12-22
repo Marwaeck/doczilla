@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE sources (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
@@ -38,13 +38,22 @@ CREATE TRIGGER files_fts AFTER DELETE ON files BEGIN DELETE FROM fts WHERE rowid
 INSERT INTO categories (name, color) VALUES ('Rechnungen', 'gold'), ('Verträge', 'blue'), ('Privat', 'berry'), ('Arbeit', 'teal');
 ";
 
+/// Verlauf der verschobenen und kopierten Originale. Jede Zeile entsteht, bevor sich auf der Festplatte etwas ändert.
+/// state: geplant, erledigt, gescheitert, rückwärts (Zurücklegen läuft), zurück
+const MOVES: &str = "
+CREATE TABLE moves (id INTEGER PRIMARY KEY, batch INTEGER NOT NULL, label TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
+  copy INTEGER NOT NULL, file INTEGER NOT NULL, inode INTEGER NOT NULL, state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE INDEX moves_batch ON moves(batch);
+";
+
 pub fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open(path).with_context(|| format!("Datenbank {} lässt sich nicht öffnen", path.display()))?;
     db.busy_timeout(std::time::Duration::from_secs(20))?;
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {
-        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        1 => db.execute_batch(&format!("BEGIN; {MOVES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
         SCHEMA_VERSION => {}
         newer => bail!("Die Datenbank stammt aus einer neueren DocZilla-Version ({newer})."),
     }

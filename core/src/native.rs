@@ -56,3 +56,18 @@ pub fn quick_look(path: &Path, size: u32, target: &Path) -> bool {
     let _ = std::fs::remove_dir_all(&work);
     ok
 }
+
+/// Gehört die Datei zu iCloud Drive oder einem anderen Cloud-Ordner? Herausziehen würde sie auf allen Geräten entfernen.
+pub fn in_cloud(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    if text.contains("/Library/Mobile Documents/") || text.contains("/Library/CloudStorage/") { return true; }
+    // Schreibtisch und Dokumente können über iCloud laufen, ohne dass der Pfad es verrät.
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSFileManager, NSString, NSURL};
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&text));
+        return NSFileManager::defaultManager().isUbiquitousItemAtURL(&url);
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}

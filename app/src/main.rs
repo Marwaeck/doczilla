@@ -222,7 +222,7 @@ fn main() {
             let ocr = helper.clone().filter(|_| doczilla_ocr::AVAILABLE).map(|helper| Box::new(move |path: &Path| {
                 let mut command = std::process::Command::new(&helper);
                 command.arg("--ocr").arg(path);
-                native::run(&mut command, Duration::from_secs(180)).map(|data| String::from_utf8_lossy(&data).into_owned())
+                native::run(&mut command, Duration::from_secs(300)).map(|data| String::from_utf8_lossy(&data).into_owned())
             }) as extract::Ocr);
             let core = Engine::open(&dir, helper, ocr, Box::new(move |event, value| { let _ = handle.emit(event, value); }))
                 .map_err(|error| format!("{error:#}"))?;
