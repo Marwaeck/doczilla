@@ -343,3 +343,19 @@ fn verschieben_nach_ausserhalb_behaelt_die_datei() {
     assert_eq!(lab.engine.reach(&outside.join(".geheim")).unwrap(), Reach::Skipped);
     assert!(lab.codes(false).is_empty());
 }
+
+#[test]
+fn vorschaubild_fehlschlag_wird_gemerkt() {
+    let lab = lab();
+    let cache = lab.engine.dir.join("vorschau");
+    let count = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
+    assert!(lab.engine.thumbnail(lab.id("Abrechnung.eml"), 320).is_none());
+    assert_eq!(count(), 0, "E-Mails werden gar nicht erst versucht");
+    let start = std::time::Instant::now();
+    assert!(lab.engine.thumbnail(lab.id("urlaub.jpg"), 320).is_none());
+    assert_eq!(count(), 1);
+    let first = start.elapsed();
+    let start = std::time::Instant::now();
+    assert!(lab.engine.thumbnail(lab.id("urlaub.jpg"), 320).is_none());
+    assert!(start.elapsed() < std::time::Duration::from_millis(200), "zweiter Versuch ohne Wartezeit, der erste dauerte {first:?}");
+}

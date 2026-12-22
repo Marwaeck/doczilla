@@ -48,7 +48,8 @@ pub fn quick_look(path: &Path, size: u32, target: &Path) -> bool {
     }
     let mut command = Command::new("/usr/bin/qlmanage");
     command.args(["-t", "-s", &size.to_string(), "-o"]).arg(&work).arg(path);
-    let _ = run(&mut command, Duration::from_secs(20));
+    // Ohne passendes Bild beendet sich qlmanage auf manchen Systemen nie. Für Kacheln zählt Tempo, im Betrachter Geduld.
+    let _ = run(&mut command, Duration::from_secs(if size <= 400 { 5 } else { 20 }));
     let made = std::fs::read_dir(&work).ok()
         .and_then(|mut entries| entries.find_map(|entry| entry.ok()).map(|entry| entry.path()));
     let ok = made.is_some_and(|image| std::fs::rename(image, target).is_ok());
