@@ -57,6 +57,7 @@ fn lab() -> Lab {
     write("projekt/node_modules/paket/index.js", b"nein");
     write(".versteckt", b"nein");
     let engine = Engine::open(&base.join("Daten"), None, Some(Box::new(|path: &Path| {
+        if path.extension()? == "tiff" { return Some("Heizkostenabrechnung Nebenkosten".into()); }
         path.ends_with("scan.png").then(|| "Quittung Baumarkt Schrauben".to_string())
     })), Box::new(|_, _| {})).unwrap();
     engine.add_source(docs.to_str().unwrap()).unwrap();
@@ -301,4 +302,24 @@ fn texterkennung_laesst_sich_abschalten_und_nachholen() {
     while lab.engine.index_batch().unwrap() > 0 {}
     assert_eq!(lab.query(json!({"text": "schrauben"})), ["scan.png"]);
     assert!(lab.codes(false).is_empty());
+}
+
+#[test]
+fn texterkennung_liest_gescannte_mailanhaenge() {
+    let lab = lab();
+    let message = String::from_utf8(eml()).unwrap().replace("Abrechnung.pdf", "scan.tiff").replace("application/pdf", "image/tiff");
+    std::fs::write(lab.docs.join("Post/Scan.eml"), message).unwrap();
+    lab.engine.scan().unwrap();
+    assert_eq!(lab.engine.index_batch().unwrap(), 1);
+    assert_eq!(lab.item("Scan.eml")["text_state"], 4);
+    assert_eq!(lab.query(json!({"text": "anbei"})).len(), 2, "Nachrichtentext ist sofort durchsuchbar");
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(lab.query(json!({"text": "nebenkosten anbei"})), ["Scan.eml"]);
+    assert_eq!(lab.item("Scan.eml")["text_state"], 1);
+
+    lab.call("setting", json!({"key": "ocr", "value": false}));
+    lab.call("setting", json!({"key": "ocr", "value": true}));
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(lab.query(json!({"text": "nebenkosten"})), ["Scan.eml"]);
+    assert_eq!(std::fs::read_dir(lab.engine.dir.join("tmp")).map_or(0, |d| d.count()), 0, "keine Reste im Arbeitsordner");
 }

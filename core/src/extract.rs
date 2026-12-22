@@ -13,6 +13,8 @@ pub struct Extracted {
     pub text: Option<String>,
     pub failed: bool,
     pub attachments: Vec<mail::Attachment>,
+    /// Es gibt Seiten oder Anhänge, die nur als Bild vorliegen
+    pub scans: bool,
 }
 
 pub type Ocr = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
@@ -32,15 +34,39 @@ impl Extractor {
         self.ocr.is_some() && ["pdf", "jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "webp"].contains(&ext)
     }
 
-    pub fn recognize(&self, path: &Path) -> Option<String> {
-        let text = self.ocr.as_ref()?(path)?;
+    /// Text aus einem Scan oder Foto, bei E-Mails aus allen gescannten Anhängen.
+    pub fn recognize(&self, path: &Path, ext: &str) -> Option<String> {
+        let text = if ext == "eml" || ext == "emlx" {
+            let data = std::fs::read(path).ok()?;
+            let texts: Vec<String> = mail::parse(&data)?.attachments.iter().filter(|part| !part.inline && self.wants_ocr(&part.ext)).filter_map(|part| {
+                let (_, content) = mail::attachment(&data, part.index)?;
+                if self.has_text(&content, &part.ext) { return None; }
+                self.with_temp(&content, &part.ext, |file| self.ocr.as_ref()?(file))?
+            }).collect();
+            texts.join("\n")
+        } else {
+            self.ocr.as_ref()?(path)?
+        };
         (text.chars().filter(|c| c.is_alphanumeric()).count() > 8).then(|| cut(text))
+    }
+
+    fn has_text(&self, content: &[u8], ext: &str) -> bool {
+        supported(ext) && self.bytes(content, ext, 2).text.is_some()
+    }
+
+    /// Legt einen Anhang kurz im Arbeitsordner der App ab, weil manche Leser eine Datei brauchen.
+    fn with_temp<T>(&self, data: &[u8], ext: &str, work: impl FnOnce(&Path) -> T) -> Option<T> {
+        std::fs::create_dir_all(&self.temp).ok()?;
+        let file = self.temp.join(format!("anhang-{}-{:?}.{ext}", std::process::id(), std::thread::current().id()));
+        let result = std::fs::write(&file, data).ok().map(|_| work(&file));
+        let _ = std::fs::remove_file(&file);
+        result
     }
 
     pub fn file(&self, path: &Path, ext: &str) -> Extracted {
         let Ok(meta) = path.metadata() else { return Extracted { failed: true, ..Default::default() } };
         if meta.len() > MAX_FILE || !supported(ext) {
-            return Extracted::default();
+            return Extracted { scans: meta.len() <= MAX_FILE && self.wants_ocr(ext), ..Default::default() };
         }
         if meta.is_dir() {
             // Pakete wie .rtfd
@@ -71,7 +97,7 @@ impl Extractor {
         };
         match text {
             Some(text) if text.chars().filter(|c| c.is_alphanumeric()).count() > 8 => Extracted { text: Some(cut(text)), ..Default::default() },
-            Some(_) => Extracted::default(), // gescannt, ohne Textebene
+            Some(_) => Extracted { scans: self.wants_ocr("pdf"), ..Default::default() }, // gescannt, ohne Textebene
             None => Extracted { failed: true, ..Default::default() },
         }
     }
@@ -82,12 +108,7 @@ impl Extractor {
         }
         let text = match ext {
             "pdf" => {
-                let file = self.temp.join(format!("anhang-{}-{:?}.pdf", std::process::id(), std::thread::current().id()));
-                let _ = std::fs::create_dir_all(&self.temp);
-                if std::fs::write(&file, data).is_err() { return Extracted { failed: true, ..Default::default() }; }
-                let result = self.pdf(&file);
-                let _ = std::fs::remove_file(&file);
-                return result;
+                return self.with_temp(data, "pdf", |file| self.pdf(file)).unwrap_or(Extracted { failed: true, ..Default::default() });
             }
             "docx" => zip_text(data, |name| name == "word/document.xml" || name.starts_with("word/footnotes") || name.starts_with("word/header")),
             "pptx" => zip_text(data, |name| name.starts_with("ppt/slides/slide") || name.starts_with("ppt/notesSlides/notes")),
@@ -110,18 +131,25 @@ impl Extractor {
     fn mail(&self, data: &[u8], depth: u32) -> Extracted {
         let Some(message) = mail::parse(data) else { return Extracted { failed: true, ..Default::default() } };
         let mut text = [&message.subject, &message.from, &message.to, &message.cc, &message.text].map(String::as_str).join("\n");
+        let mut scans = false;
         for part in &message.attachments {
             text.push('\n');
             text.push_str(&part.name);
-            if part.inline || depth >= 2 || !supported(&part.ext) { continue; }
+            if part.inline || depth >= 2 { continue; }
+            if !supported(&part.ext) {
+                scans |= depth == 0 && self.wants_ocr(&part.ext);
+                continue;
+            }
             if let Some((_, content)) = mail::attachment(data, part.index) {
-                if let Some(inner) = self.bytes(&content, &part.ext, depth + 1).text {
+                let inner = self.bytes(&content, &part.ext, depth + 1);
+                scans |= depth == 0 && inner.scans;
+                if let Some(inner) = inner.text {
                     text.push('\n');
                     text.push_str(&inner);
                 }
             }
         }
-        Extracted { text: Some(cut(text)), failed: false, attachments: message.attachments }
+        Extracted { text: Some(cut(text)), failed: false, attachments: message.attachments, scans }
     }
 }
 

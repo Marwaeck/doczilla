@@ -326,9 +326,9 @@ impl Engine {
             let state = match &extracted.text {
                 Some(text) => { tx.execute("INSERT INTO fts (rowid, body) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", (id, text))?; 1 }
                 None if extracted.failed => 3,
-                None if ocr && todo.iter().any(|(file, _, ext)| file == id && self.extractor.wants_ocr(ext)) => 4,
                 None => 2,
             };
+            let state = if ocr && extracted.scans { 4 } else { state };
             tx.execute("DELETE FROM attachments WHERE file=?1", [id])?;
             for part in extracted.attachments.iter().filter(|a| !a.inline) {
                 tx.execute("INSERT INTO attachments (file, idx, name, size) SELECT ?1,?2,?3,?4 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
@@ -353,13 +353,20 @@ impl Engine {
     fn ocr_requeue(&self, on: bool) -> Result<()> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
-        let (from, to) = if on { (2, 4) } else { (4, 2) };
-        let files: Vec<(i64, String)> = tx.prepare("SELECT id, ext FROM files WHERE indexed=?1")?
-            .query_map([from], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        for (id, ext) in files {
-            if !on || self.extractor.wants_ocr(&ext) {
-                tx.execute("UPDATE files SET indexed=?2 WHERE id=?1", [id, to])?;
+        if on {
+            let files: Vec<(i64, String, String)> = tx.prepare("SELECT id, ext, ext FROM files WHERE indexed=2
+                UNION ALL SELECT f.id, f.ext, a.name FROM files f JOIN attachments a ON a.file=f.id WHERE f.indexed=1")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+            for (id, ext, part) in files {
+                if self.extractor.wants_ocr(&ext) {
+                    tx.execute("UPDATE files SET indexed=4 WHERE id=?1", [id])?;
+                } else if self.extractor.wants_ocr(&crate::kind::ext_of(&part)) {
+                    // E-Mail mit PDF oder Bild: neu lesen, dabei zeigt sich, ob der Anhang ein Scan ist
+                    tx.execute("UPDATE files SET indexed=0 WHERE id=?1", [id])?;
+                }
             }
+        } else {
+            tx.execute("UPDATE files SET indexed=CASE WHEN id IN (SELECT rowid FROM fts) THEN 1 ELSE 2 END WHERE indexed=4", [])?;
         }
         let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
         tx.commit()?;
@@ -376,15 +383,19 @@ impl Engine {
 
     /// Erkennt den Text einer Datei. Kommt erst dran, wenn alle anderen Texte erfasst sind.
     fn ocr_next(&self, db: &Connection) -> Result<usize> {
-        let next: Option<(i64, String, i64)> = db.query_row("SELECT id, path, modified FROM files WHERE indexed=4 AND missing=0 AND cloud=0 ORDER BY kind='pdf' DESC, modified DESC LIMIT 1",
-            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-        let Some((id, path, modified)) = next else { return Ok(0) };
-        let text = self.extractor.recognize(Path::new(&path));
+        let next: Option<(i64, String, String, i64)> = db.query_row("SELECT id, path, ext, modified FROM files WHERE indexed=4 AND missing=0 AND cloud=0 ORDER BY kind='pdf' DESC, modified DESC LIMIT 1",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+        let Some((id, path, ext, modified)) = next else { return Ok(0) };
+        let text = self.extractor.recognize(Path::new(&path), &ext);
+        // Bei E-Mails steht der Nachrichtentext schon im Suchindex, der erkannte Text kommt dazu.
+        let known: Option<String> = db.query_row("SELECT body FROM fts WHERE rowid=?1", [id], |r| r.get(0)).optional()?;
+        let state = if text.is_some() || known.is_some() { 1 } else { 2 };
         // Hat sich die Datei inzwischen geändert, wird sie ohnehin neu erfasst.
-        let current = db.execute("UPDATE files SET indexed=?2 WHERE id=?1 AND modified=?3 AND indexed=4", params![id, if text.is_some() { 1 } else { 2 }, modified])? > 0;
+        let current = db.execute("UPDATE files SET indexed=?2 WHERE id=?1 AND modified=?3 AND indexed=4", params![id, state, modified])? > 0;
         if let (true, Some(text)) = (current, text) {
+            let body = known.map_or(text.clone(), |known| format!("{known}\n{text}"));
             db.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
-            db.execute("INSERT INTO fts (rowid, body) VALUES (?1, ?2)", (id, text))?;
+            db.execute("INSERT INTO fts (rowid, body) VALUES (?1, ?2)", (id, body))?;
         }
         self.status.lock().unwrap().ocr_left = db.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
         self.send_status();

@@ -12,7 +12,7 @@ export function settingsView() {
     ...S.data.sources.map((s) => setting(s.name, `${s.path}, ${plural(s.count, 'Datei', 'Dateien')}${s.offline ? ', nicht erreichbar' : ''}`, h('button.btn', { onclick: () => api('source_remove', { id: s.id }) }, 'Entfernen'))),
     setting('Weiterer Ordner', 'DocZilla liest den Ordner samt Unterordnern und beobachtet Änderungen.', h('button.btn', { onclick: act.addSource }, 'Hinzufügen …')),
     S.data.ocr_available && h('h2', 'Suche'),
-    S.data.ocr_available && setting('Texterkennung', 'Macht gescannte PDFs und Fotos von Belegen durchsuchbar. Läuft vollständig auf deinem Mac, im Hintergrund.', h('input', { type: 'checkbox', ariaLabel: 'Texterkennung', checked: S.data.settings.ocr !== false, onchange: (e) => api('setting', { key: 'ocr', value: e.target.checked }) })),
+    S.data.ocr_available && setting('Texterkennung', 'Macht gescannte PDFs und Fotos von Belegen durchsuchbar, auch in E-Mail-Anhängen. Läuft vollständig auf deinem Mac, im Hintergrund.', h('input', { type: 'checkbox', ariaLabel: 'Texterkennung', checked: S.data.settings.ocr !== false, onchange: (e) => api('setting', { key: 'ocr', value: e.target.checked }) })),
     h('h2', 'Datenbank'),
     setting('Schnelle Prüfung', 'Prüft Aufbau, Zuordnungen, Regeln, Suchindex und ob alle Dateien noch da sind.', h('button.btn', { onclick: () => act.validate(false) }, 'Datenbank prüfen')),
     setting('Gründliche Prüfung', 'Liest zusätzlich jede Datei und erkennt, wenn sich ihr Inhalt unbemerkt verändert hat. Dauert bei vielen Dateien länger.', h('button.btn', { onclick: () => act.validate(true) }, 'Gründlich prüfen')),
