@@ -1,5 +1,8 @@
 # Neuerungen
 
+## 0.3.2
+- Vorschaubilder für jedes Dateiformat in der Galerie: Seite, Cover oder Bild der Datei, sonst ein Auszug aus dem Inhalt. Nur was sich nicht lesen lässt, bekommt ein Blatt mit seiner Endung.
+
 ## 0.3.1
 - Neues Icon „Dokument mit Biss“ für App und Menüleiste
 

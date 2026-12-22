@@ -1,7 +1,7 @@
 use crate::extract::{Extractor, Ocr};
 use crate::query::{self, Query};
 use crate::rules::{self, Action, File, Item, Manual, PreparedRule, Rule, Targets};
-use crate::{check, file_name, fold, is_inside, kind, mail, now_ms, parent_dir, preview, scan, store, thumbs};
+use crate::{check, file_name, fold, glimpse, is_inside, kind, mail, now_ms, parent_dir, preview, scan, store, thumbs};
 use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -532,6 +532,7 @@ impl Engine {
             "item" => self.item(id()?)?,
             "assign" => { self.assign(serde_json::from_value(args.clone())?)?; Value::Null }
             "undo" => self.undo()?,
+            "glimpse" => self.glimpse(id()?)?,
             "preview" => self.preview(id()?, arg(args, "attachment")?)?,
             "attachments" => self.attachments(&arg::<String>(args, "text")?)?,
 
@@ -941,6 +942,18 @@ impl Engine {
         // Ein Vorschaubild würde iCloud-Dateien herunterladen.
         if file.cloud || file.missing { return None; }
         thumbs::thumbnail(&self.dir.join("vorschau"), id, Path::new(&file.path), file.modified, size)
+    }
+
+    /// Auszug für die Galerie, wenn es kein Vorschaubild gibt.
+    fn glimpse(&self, id: i64) -> Result<Value> {
+        let path = {
+            let shot = self.shot();
+            let file = &shot.get(id)?.file;
+            if file.cloud || file.missing { return Ok(json!({"type": "sheet"})); }
+            PathBuf::from(&file.path)
+        };
+        let ext = kind::ext_of(file_name(path.to_str().unwrap_or("")));
+        Ok(glimpse::glimpse(&path, &ext, &self.extractor))
     }
 
     fn attachments(&self, text: &str) -> Result<Value> {

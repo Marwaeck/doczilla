@@ -6,6 +6,7 @@
 pub mod check;
 pub mod engine;
 pub mod extract;
+pub mod glimpse;
 pub mod kind;
 pub mod mail;
 pub mod mover;
