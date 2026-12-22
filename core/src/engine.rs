@@ -123,6 +123,8 @@ impl Engine {
     pub fn open(dir: &Path, helper: Option<PathBuf>, ocr: Option<Ocr>, emit: Emit) -> Result<Arc<Engine>> {
         std::fs::create_dir_all(dir)?;
         let _ = std::fs::remove_dir_all(dir.join("tmp"));
+        // Vorschaubilder bis 0.3.1, teils mit unlesbarem Text im dunklen Design. Sie entstehen neu.
+        let _ = std::fs::remove_dir_all(dir.join("vorschau"));
         let db = store::open(&dir.join("doczilla.sqlite"))?;
         let engine = Arc::new(Engine {
             db: Mutex::new(db),
@@ -941,7 +943,7 @@ impl Engine {
         let file = &shot.get(id).ok()?.file;
         // Ein Vorschaubild würde iCloud-Dateien herunterladen.
         if file.cloud || file.missing { return None; }
-        thumbs::thumbnail(&self.dir.join("vorschau"), id, Path::new(&file.path), file.modified, size)
+        thumbs::thumbnail(&self.dir.join("vorschau-2"), id, Path::new(&file.path), file.modified, size)
     }
 
     /// Auszug für die Galerie, wenn es kein Vorschaubild gibt.

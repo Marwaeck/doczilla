@@ -347,7 +347,7 @@ fn verschieben_nach_ausserhalb_behaelt_die_datei() {
 #[test]
 fn vorschaubild_fehlschlag_wird_gemerkt() {
     let lab = lab();
-    let cache = lab.engine.dir.join("vorschau");
+    let cache = lab.engine.dir.join("vorschau-2");
     let count = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
     assert!(lab.engine.thumbnail(lab.id("Abrechnung.eml"), 320).is_none());
     assert_eq!(count(), 0, "E-Mails werden gar nicht erst versucht");
