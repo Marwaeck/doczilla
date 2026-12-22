@@ -2,6 +2,7 @@
 
 mod files;
 
+use doczilla_core::scan::Reach;
 use doczilla_core::{extract, native, Engine};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 use tauri_plugin_opener::OpenerExt;
 
 type Core<'a> = State<'a, Arc<Engine>>;
@@ -127,11 +128,29 @@ async fn move_original(app: AppHandle, core: Core<'_>, id: i64) -> Result<Option
         let from = core.path_of(id)?;
         let Some(directory) = app.dialog().file().set_title("Original verschieben nach").blocking_pick_folder() else { return Ok(None) };
         let directory: PathBuf = directory.into_path()?;
-        let text = format!("Die Datei wird auf der Festplatte wirklich verschoben.\n\nVon: {}\nNach: {}", from.display(), directory.display());
-        let ok = app.dialog().message(text).title("Originaldatei verschieben?").kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom("Original verschieben".into(), "Abbrechen".into())).blocking_show();
-        if !ok { return Ok(None); }
-        Ok(Some(core.move_original(id, &directory)?.to_string_lossy().into_owned()))
+        let reach = core.reach(&directory)?;
+        let note = match reach {
+            Reach::Visible => "",
+            Reach::Outside => "\n\nDer Zielordner gehört nicht zu deinen Speicherorten. Ohne ihn verschwindet die Datei aus DocZilla. Auf der Festplatte bleibt sie erhalten.",
+            Reach::Skipped => "\n\nDocZilla liest diesen Zielordner nicht ein. Die Datei verschwindet deshalb aus DocZilla. Auf der Festplatte bleibt sie erhalten.",
+        };
+        let text = format!("Die Datei wird auf der Festplatte wirklich verschoben.\n\nVon: {}\nNach: {}{note}", from.display(), directory.display());
+        const ADOPT: &str = "Verschieben und Ordner aufnehmen";
+        const MOVE: &str = "Nur verschieben";
+        let buttons = if reach == Reach::Outside {
+            MessageDialogButtons::YesNoCancelCustom(ADOPT.into(), MOVE.into(), "Abbrechen".into())
+        } else {
+            MessageDialogButtons::OkCancelCustom("Original verschieben".into(), "Abbrechen".into())
+        };
+        let answer = app.dialog().message(text).title("Originaldatei verschieben?").kind(MessageDialogKind::Warning).buttons(buttons).blocking_show_with_result();
+        let adopt = match answer {
+            MessageDialogResult::Custom(choice) if choice == ADOPT => true,
+            MessageDialogResult::Custom(choice) if choice == MOVE || choice == "Original verschieben" => false,
+            MessageDialogResult::Yes => true,
+            MessageDialogResult::No | MessageDialogResult::Ok => false,
+            _ => return Ok(None),
+        };
+        Ok(Some(core.move_original(id, &directory, adopt)?.to_string_lossy().into_owned()))
     }).await
 }
 

@@ -1,3 +1,4 @@
+use doczilla_core::scan::Reach;
 use doczilla_core::{check, extract, fold, kind, mail, query, Engine};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -266,9 +267,9 @@ fn dubletten_und_verschieben_ohne_ueberschreiben() {
     assert_eq!(lab.query(json!({"scope": "duplicates"})), ["Vertrag.txt", "kopie.txt"]);
     std::fs::write(lab.docs.join("Fotos/kopie.txt"), "anderes").unwrap();
     let id = lab.id("kopie.txt");
-    assert!(lab.engine.move_original(id, &lab.docs.join("Fotos")).is_err());
+    assert!(lab.engine.move_original(id, &lab.docs.join("Fotos"), false).is_err());
     assert_eq!(std::fs::read_to_string(lab.docs.join("Fotos/kopie.txt")).unwrap(), "anderes");
-    lab.engine.move_original(id, &lab.docs.join("Post")).unwrap();
+    lab.engine.move_original(id, &lab.docs.join("Post"), false).unwrap();
     assert_eq!(lab.engine.path_of(id).unwrap(), lab.docs.join("Post/kopie.txt"));
 }
 
@@ -322,4 +323,23 @@ fn texterkennung_liest_gescannte_mailanhaenge() {
     while lab.engine.index_batch().unwrap() > 0 {}
     assert_eq!(lab.query(json!({"text": "nebenkosten"})), ["Scan.eml"]);
     assert_eq!(std::fs::read_dir(lab.engine.dir.join("tmp")).map_or(0, |d| d.count()), 0, "keine Reste im Arbeitsordner");
+}
+
+#[test]
+fn verschieben_nach_ausserhalb_behaelt_die_datei() {
+    let lab = lab();
+    let outside = lab.docs.parent().unwrap().join("Woanders");
+    std::fs::create_dir_all(outside.join(".geheim")).unwrap();
+    assert_eq!(lab.engine.reach(&outside).unwrap(), Reach::Outside);
+    assert_eq!(lab.engine.reach(&lab.docs.join("Post")).unwrap(), Reach::Visible);
+    assert_eq!(lab.engine.reach(&lab.docs.join("projekt/node_modules/paket")).unwrap(), Reach::Skipped);
+
+    let id = lab.id("Vertrag.txt");
+    lab.engine.move_original(id, &outside, true).unwrap();
+    lab.engine.scan().unwrap();
+    assert_eq!(lab.id("Vertrag.txt"), id, "gleicher Eintrag, neuer Ort");
+    assert_eq!(lab.engine.path_of(id).unwrap(), outside.join("Vertrag.txt"));
+    assert_eq!(lab.engine.reach(&outside).unwrap(), Reach::Visible);
+    assert_eq!(lab.engine.reach(&outside.join(".geheim")).unwrap(), Reach::Skipped);
+    assert!(lab.codes(false).is_empty());
 }

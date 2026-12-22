@@ -828,19 +828,18 @@ impl Engine {
         Ok(json!({"total": hits.len(), "rows": hits.iter().take(100).map(|i| summary(i)).collect::<Vec<_>>()}))
     }
 
+    /// Bleibt eine Datei in DocZilla sichtbar, wenn sie in diesem Ordner liegt?
+    pub fn reach(&self, directory: &Path) -> Result<scan::Reach> {
+        Ok(scan::reach(&self.sources()?, directory.to_str().context("Ungültiger Pfad")?))
+    }
+
     pub fn add_source(&self, path: &str) -> Result<()> {
         let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
         if !Path::new(path).is_dir() { bail!("„{path}“ ist kein Ordner."); }
         if let Some(outer) = self.sources()?.iter().find(|s| *s == path || is_inside(path, s)) {
             bail!("Dieser Ordner ist über „{}“ schon enthalten.", file_name(outer));
         }
-        self.change(|db| {
-            // Enthaltene Speicherorte gehen im neuen auf.
-            let inner: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-            for (id, old) in inner { if is_inside(&old, path) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
-            db.execute("INSERT INTO sources (path) VALUES (?1)", [path])?;
-            store::log(db, &format!("Speicherort hinzugefügt: {path}"))
-        })?;
+        self.change(|db| insert_source(db, path))?;
         self.scan()
     }
 
@@ -978,17 +977,32 @@ impl Engine {
     }
 
     /// Verschiebt das Original. Die App ruft dies nur nach Bestätigung im Systemdialog auf.
-    pub fn move_original(&self, id: i64, directory: &Path) -> Result<PathBuf> {
+    /// Verschiebt ein Original. Mit `adopt` wird der Zielordner zugleich Speicherort, damit die Datei sichtbar bleibt.
+    pub fn move_original(&self, id: i64, directory: &Path, adopt: bool) -> Result<PathBuf> {
+        // Zwischen Verschieben und Eintragen darf kein Einlesen laufen, sonst gälte die Datei als verschwunden.
+        let paused = self.scan_lock.lock().unwrap();
         let from = self.path_of(id)?;
+        let adopt = adopt && self.reach(directory)? == scan::Reach::Outside;
         let to = mover::move_original(&from, directory)?;
         let text = to.to_str().context("Ungültiger Pfad")?.to_string();
         self.change(|db| {
             db.execute("DELETE FROM files WHERE path=?1 AND id<>?2", (&text, id))?;
             db.execute("UPDATE files SET path=?2 WHERE id=?1", (id, &text))?;
+            if adopt { insert_source(db, directory.to_str().context("Ungültiger Pfad")?)?; }
             store::log(db, &format!("Original verschoben: {} → {text}", from.display()))
         })?;
+        drop(paused);
+        if adopt { self.scan()?; }
         Ok(to)
     }
+}
+
+fn insert_source(db: &Connection, path: &str) -> Result<()> {
+    // Enthaltene Speicherorte gehen im neuen auf.
+    let inner: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    for (id, old) in inner { if is_inside(&old, path) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
+    db.execute("INSERT INTO sources (path) VALUES (?1)", [path])?;
+    store::log(db, &format!("Speicherort hinzugefügt: {path}"))
 }
 
 fn exec(db: &Connection, sql: &str, id: i64) -> Result<()> {
