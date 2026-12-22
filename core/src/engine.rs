@@ -1,4 +1,4 @@
-use crate::extract::Extractor;
+use crate::extract::{Extractor, Ocr};
 use crate::query::{self, Query};
 use crate::rules::{self, Action, File, Item, Manual, PreparedRule, Rule, Targets};
 use crate::{check, file_name, fold, is_inside, kind, mail, mover, now_ms, parent_dir, preview, scan, store, thumbs};
@@ -45,6 +45,7 @@ impl Snapshot {
 struct Status {
     scanning: bool,
     index_left: i64,
+    ocr_left: i64,
     offline: Vec<String>,
 }
 
@@ -106,7 +107,7 @@ fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
 }
 
 impl Engine {
-    pub fn open(dir: &Path, helper: Option<PathBuf>, emit: Emit) -> Result<Arc<Engine>> {
+    pub fn open(dir: &Path, helper: Option<PathBuf>, ocr: Option<Ocr>, emit: Emit) -> Result<Arc<Engine>> {
         std::fs::create_dir_all(dir)?;
         let _ = std::fs::remove_dir_all(dir.join("tmp"));
         let db = store::open(&dir.join("doczilla.sqlite"))?;
@@ -119,7 +120,7 @@ impl Engine {
             scan_lock: Default::default(),
             wake: Default::default(),
             stop: AtomicBool::new(false),
-            extractor: Extractor { helper, temp: dir.join("tmp") },
+            extractor: Extractor { helper, ocr, temp: dir.join("tmp") },
             emit,
             dir: dir.to_path_buf(),
         });
@@ -156,7 +157,7 @@ impl Engine {
 
     fn send_status(&self) {
         let status = self.status.lock().unwrap();
-        (self.emit)("status", json!({"scanning": status.scanning, "index_left": status.index_left, "offline": status.offline}));
+        (self.emit)("status", json!({"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline}));
     }
 
     fn wake_indexer(&self) {
@@ -284,7 +285,7 @@ impl Engine {
                     *wake = false;
                 }
                 Ok(_) => {
-                    let done = self.status.lock().unwrap().index_left == 0;
+                    let done = { let status = self.status.lock().unwrap(); status.index_left == 0 && status.ocr_left == 0 };
                     if done || last_refresh.elapsed() > Duration::from_secs(6) {
                         if let Err(error) = self.refresh() { self.fail(&error); }
                         (self.emit)("changed", Value::Null);
@@ -302,9 +303,10 @@ impl Engine {
     /// Erfasst den Text der nächsten Dateien. Dateien, die nur in iCloud liegen, bleiben unangetastet.
     pub fn index_batch(&self) -> Result<usize> {
         let mut db = self.connection()?;
+        let ocr = self.ocr_enabled(&db);
         let todo: Vec<(i64, String, String)> = db.prepare("SELECT id, path, ext FROM files WHERE indexed=0 AND missing=0 AND cloud=0 ORDER BY modified DESC LIMIT 24")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-        if todo.is_empty() { return Ok(0); }
+        if todo.is_empty() { return if ocr { self.ocr_next(&db) } else { Ok(0) }; }
         let queue = Mutex::new(todo.iter());
         let results = Mutex::new(Vec::new());
         std::thread::scope(|scope| {
@@ -324,6 +326,7 @@ impl Engine {
             let state = match &extracted.text {
                 Some(text) => { tx.execute("INSERT INTO fts (rowid, body) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", (id, text))?; 1 }
                 None if extracted.failed => 3,
+                None if ocr && todo.iter().any(|(file, _, ext)| file == id && self.extractor.wants_ocr(ext)) => 4,
                 None => 2,
             };
             tx.execute("DELETE FROM attachments WHERE file=?1", [id])?;
@@ -335,9 +338,57 @@ impl Engine {
         }
         let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=0 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
         tx.commit()?;
-        self.status.lock().unwrap().index_left = left;
+        let ocr_left = db.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        {
+            let mut status = self.status.lock().unwrap();
+            status.index_left = left;
+            status.ocr_left = ocr_left;
+        }
         self.send_status();
         Ok(results.len())
+    }
+
+    /// Schaltet die Warteschlange der Texterkennung um: beim Einschalten kommen alle Bilder und
+    /// PDFs ohne Text hinein, beim Ausschalten wird sie geleert.
+    fn ocr_requeue(&self, on: bool) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let (from, to) = if on { (2, 4) } else { (4, 2) };
+        let files: Vec<(i64, String)> = tx.prepare("SELECT id, ext FROM files WHERE indexed=?1")?
+            .query_map([from], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        for (id, ext) in files {
+            if !on || self.extractor.wants_ocr(&ext) {
+                tx.execute("UPDATE files SET indexed=?2 WHERE id=?1", [id, to])?;
+            }
+        }
+        let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        tx.commit()?;
+        drop(db);
+        self.status.lock().unwrap().ocr_left = left;
+        self.send_status();
+        Ok(())
+    }
+
+    fn ocr_enabled(&self, db: &Connection) -> bool {
+        let setting: Option<String> = db.query_row("SELECT value FROM settings WHERE key='ocr'", [], |r| r.get(0)).optional().unwrap_or(None);
+        self.extractor.ocr.is_some() && setting.as_deref() != Some("false")
+    }
+
+    /// Erkennt den Text einer Datei. Kommt erst dran, wenn alle anderen Texte erfasst sind.
+    fn ocr_next(&self, db: &Connection) -> Result<usize> {
+        let next: Option<(i64, String, i64)> = db.query_row("SELECT id, path, modified FROM files WHERE indexed=4 AND missing=0 AND cloud=0 ORDER BY kind='pdf' DESC, modified DESC LIMIT 1",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let Some((id, path, modified)) = next else { return Ok(0) };
+        let text = self.extractor.recognize(Path::new(&path));
+        // Hat sich die Datei inzwischen geändert, wird sie ohnehin neu erfasst.
+        let current = db.execute("UPDATE files SET indexed=?2 WHERE id=?1 AND modified=?3 AND indexed=4", params![id, if text.is_some() { 1 } else { 2 }, modified])? > 0;
+        if let (true, Some(text)) = (current, text) {
+            db.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
+            db.execute("INSERT INTO fts (rowid, body) VALUES (?1, ?2)", (id, text))?;
+        }
+        self.status.lock().unwrap().ocr_left = db.query_row("SELECT count(*) FROM files WHERE indexed=4 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
+        self.send_status();
+        Ok(1)
     }
 
     fn daily_backup(&self) {
@@ -507,7 +558,12 @@ impl Engine {
             }
             "setting" => {
                 let (key, value): (String, Value) = (arg(args, "key")?, arg(args, "value")?);
-                self.db.lock().unwrap().execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value=?2", (key, value.to_string()))?;
+                self.db.lock().unwrap().execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value=?2", (&key, value.to_string()))?;
+                if key == "ocr" {
+                    self.ocr_requeue(value != Value::Bool(false))?;
+                    self.wake_indexer();
+                }
+                (self.emit)("changed", Value::Null);
                 Value::Null
             }
             other => bail!("Unbekannter Befehl {other}"),
@@ -567,8 +623,9 @@ impl Engine {
             "sources": sources.iter().map(|(id, path)| json!({"id": id, "path": path, "name": file_name(path), "count": count(&source_counts, *id),
                 "offline": status.offline.contains(path)})).collect::<Vec<_>>(),
             "settings": settings,
-            "status": {"scanning": status.scanning, "index_left": status.index_left, "offline": status.offline},
+            "status": {"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline},
             "undo": self.undo.lock().unwrap().last().map(|u| u.label.clone()),
+            "ocr_available": self.extractor.ocr.is_some(),
             "data_dir": self.dir,
         }))
     }

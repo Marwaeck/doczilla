@@ -10,7 +10,7 @@ CREATE TABLE files (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, ext TEXT NOT NULL, kind TEXT NOT NULL,
   size INTEGER NOT NULL, created INTEGER NOT NULL, modified INTEGER NOT NULL, inode INTEGER NOT NULL,
   cloud INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0, hash TEXT,
-  -- 0 offen, 1 Text erfasst, 2 kein Text, 3 nicht lesbar
+  -- 0 offen, 1 Text erfasst, 2 kein Text, 3 nicht lesbar, 4 wartet auf Texterkennung
   indexed INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL);
 CREATE INDEX files_inode ON files(inode);
 CREATE INDEX files_open ON files(indexed) WHERE indexed = 0;

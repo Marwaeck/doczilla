@@ -53,9 +53,12 @@ fn lab() -> Lab {
     write("Fotos/urlaub.jpg", &vec![7; 3_000_000]);
     write("Fotos/logo.PNG", b"kein echtes Bild");
     write("Post/Abrechnung.eml", &eml());
+    write("Fotos/scan.png", b"Bild");
     write("projekt/node_modules/paket/index.js", b"nein");
     write(".versteckt", b"nein");
-    let engine = Engine::open(&base.join("Daten"), None, Box::new(|_, _| {})).unwrap();
+    let engine = Engine::open(&base.join("Daten"), None, Some(Box::new(|path: &Path| {
+        path.ends_with("scan.png").then(|| "Quittung Baumarkt Schrauben".to_string())
+    })), Box::new(|_, _| {})).unwrap();
     engine.add_source(docs.to_str().unwrap()).unwrap();
     while engine.index_batch().unwrap() > 0 {}
     engine.refresh().unwrap();
@@ -96,8 +99,8 @@ fn fingerprint(dir: &Path) -> BTreeMap<String, String> {
 #[test]
 fn liest_dateien_und_ueberspringt_verstecktes() {
     let lab = lab();
-    assert_eq!(lab.query(json!({})), ["Abrechnung.eml", "logo.PNG", "Rechnung Müller 2026.pdf", "urlaub.jpg", "Vertrag.txt"]);
-    assert_eq!(lab.query(json!({"kinds": ["image"]})), ["logo.PNG", "urlaub.jpg"]);
+    assert_eq!(lab.query(json!({})), ["Abrechnung.eml", "logo.PNG", "Rechnung Müller 2026.pdf", "scan.png", "urlaub.jpg", "Vertrag.txt"]);
+    assert_eq!(lab.query(json!({"kinds": ["image"]})), ["logo.PNG", "scan.png", "urlaub.jpg"]);
 }
 
 #[test]
@@ -107,8 +110,10 @@ fn suche_findet_name_inhalt_und_mailanhang() {
     assert_eq!(lab.query(json!({"text": "kundigung"})), ["Vertrag.txt"]);
     assert_eq!(lab.query(json!({"text": "zahnarzt"})), ["Rechnung Müller 2026.pdf"], "Text im PDF");
     assert_eq!(lab.query(json!({"text": "fernwaerme"})), ["Abrechnung.eml"], "Text im PDF-Anhang der E-Mail");
-    assert_eq!(lab.query(json!({"text": "art:bild -logo"})), ["urlaub.jpg"]);
+    assert_eq!(lab.query(json!({"text": "art:bild -logo"})), ["scan.png", "urlaub.jpg"]);
     assert_eq!(lab.query(json!({"text": "endung:pdf"})), ["Rechnung Müller 2026.pdf"]);
+    assert_eq!(lab.query(json!({"text": "schrauben"})), ["scan.png"], "erkannter Text im Bild");
+    assert_eq!((&lab.item("scan.png")["text_state"], &lab.item("logo.PNG")["text_state"]), (&json!(1), &json!(2)));
     assert!(lab.query(json!({"text": "\"' OR 1=1 --"})).is_empty());
 }
 
@@ -277,4 +282,23 @@ fn bausteine() {
     assert_eq!(sheet.rows[1], ["Müller; Söhne", "1,50"]);
     assert_eq!(extract::strip_markup("<style>x</style><p>A &amp; B</p><p>&#252;ber</p>"), "A & B\nüber");
     assert_eq!(extract::decode(&[0x4d, 0xfc, 0x6c, 0x6c]), "Müll");
+}
+
+#[test]
+fn texterkennung_laesst_sich_abschalten_und_nachholen() {
+    let lab = lab();
+    let state = |name: &str| lab.item(name)["text_state"].as_i64().unwrap();
+    lab.call("setting", json!({"key": "ocr", "value": false}));
+    let db = lab.database();
+    db.execute("DELETE FROM fts WHERE rowid=?1", [lab.id("scan.png")]).unwrap();
+    db.execute("UPDATE files SET indexed=0 WHERE id=?1", [lab.id("scan.png")]).unwrap();
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(state("scan.png"), 2, "abgeschaltet wird nichts erkannt");
+    assert!(lab.query(json!({"text": "schrauben"})).is_empty());
+
+    lab.call("setting", json!({"key": "ocr", "value": true}));
+    assert_eq!((state("scan.png"), state("Vertrag.txt")), (4, 1));
+    while lab.engine.index_batch().unwrap() > 0 {}
+    assert_eq!(lab.query(json!({"text": "schrauben"})), ["scan.png"]);
+    assert!(lab.codes(false).is_empty());
 }

@@ -2,10 +2,11 @@
 
 mod files;
 
-use doczilla_core::{extract, Engine};
+use doczilla_core::{extract, native, Engine};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -178,6 +179,10 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "--ocr") {
+        if let Some(text) = args.get(2).and_then(|path| doczilla_ocr::recognize(Path::new(path))) { print!("{text}"); }
+        return;
+    }
     // "--data ORDNER" startet mit eigener Datenbank, z. B. zum Ausprobieren.
     let data = args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)).map(PathBuf::from);
 
@@ -194,7 +199,13 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };
-            let core = Engine::open(&dir, std::env::current_exe().ok(), Box::new(move |event, value| { let _ = handle.emit(event, value); }))
+            let helper = std::env::current_exe().ok();
+            let ocr = helper.clone().filter(|_| doczilla_ocr::AVAILABLE).map(|helper| Box::new(move |path: &Path| {
+                let mut command = std::process::Command::new(&helper);
+                command.arg("--ocr").arg(path);
+                native::run(&mut command, Duration::from_secs(180)).map(|data| String::from_utf8_lossy(&data).into_owned())
+            }) as extract::Ocr);
+            let core = Engine::open(&dir, helper, ocr, Box::new(move |event, value| { let _ = handle.emit(event, value); }))
                 .map_err(|error| format!("{error:#}"))?;
             app.manage(core.clone());
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

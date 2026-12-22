@@ -23,7 +23,7 @@ pub fn describe(path: Option<&Path>, ext: &str, url: &str, load: &dyn Fn() -> st
                 return json!({"type": "html", "html": html});
             }
             if ext == "rtfd" || ext == "doc" { return image_fallback(path); }
-            text(extract::Extractor { helper: None, temp: std::env::temp_dir() }.bytes(&data!(), ext, 9).text.unwrap_or_default(), "", false)
+            text(extract::Extractor { helper: None, ocr: None, temp: std::env::temp_dir() }.bytes(&data!(), ext, 9).text.unwrap_or_default(), "", false)
         }
         "md" | "markdown" => {
             let data = data!();

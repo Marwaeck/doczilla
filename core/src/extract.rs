@@ -15,14 +15,28 @@ pub struct Extracted {
     pub attachments: Vec<mail::Attachment>,
 }
 
+pub type Ocr = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
 /// Holt durchsuchbaren Text aus Dateien.
 pub struct Extractor {
     /// PDFs werden in einem eigenen Prozess gelesen: Ein defektes PDF kann so weder abstürzen lassen noch blockieren.
     pub helper: Option<std::path::PathBuf>,
+    /// Texterkennung für Scans und Fotos, falls das System sie bietet
+    pub ocr: Option<Ocr>,
     pub temp: std::path::PathBuf,
 }
 
 impl Extractor {
+    /// Lohnt sich für diese Datei die Texterkennung?
+    pub fn wants_ocr(&self, ext: &str) -> bool {
+        self.ocr.is_some() && ["pdf", "jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "webp"].contains(&ext)
+    }
+
+    pub fn recognize(&self, path: &Path) -> Option<String> {
+        let text = self.ocr.as_ref()?(path)?;
+        (text.chars().filter(|c| c.is_alphanumeric()).count() > 8).then(|| cut(text))
+    }
+
     pub fn file(&self, path: &Path, ext: &str) -> Extracted {
         let Ok(meta) = path.metadata() else { return Extracted { failed: true, ..Default::default() } };
         if meta.len() > MAX_FILE || !supported(ext) {
