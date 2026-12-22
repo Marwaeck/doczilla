@@ -15,6 +15,9 @@ pub struct Extracted {
     pub attachments: Vec<mail::Attachment>,
     /// Es gibt Seiten oder Anhänge, die nur als Bild vorliegen
     pub scans: bool,
+    /// Betreff und Datum einer E-Mail
+    pub title: Option<String>,
+    pub dated: Option<i64>,
 }
 
 pub type Ocr = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
@@ -37,9 +40,9 @@ impl Extractor {
     /// Text aus einem Scan oder Foto, bei E-Mails aus allen gescannten Anhängen.
     pub fn recognize(&self, path: &Path, ext: &str) -> Option<String> {
         let text = if ext == "eml" || ext == "emlx" {
-            let data = std::fs::read(path).ok()?;
-            let texts: Vec<String> = mail::parse(&data)?.attachments.iter().filter(|part| !part.inline && self.wants_ocr(&part.ext)).filter_map(|part| {
-                let (_, content) = mail::attachment(&data, part.index)?;
+            let letter = mail::Letter::read(path).ok()?;
+            let texts: Vec<String> = letter.parse()?.attachments.iter().filter(|part| !part.inline && self.wants_ocr(&part.ext)).filter_map(|part| {
+                let (_, content) = letter.attachment(part.index).filter(|(_, content)| !content.is_empty())?;
                 if self.has_text(&content, &part.ext) { return None; }
                 self.with_temp(&content, &part.ext, |file| self.ocr.as_ref()?(file))?
             }).collect();
@@ -80,6 +83,9 @@ impl Extractor {
                 return Extracted { text: Some(cut(text)), ..Default::default() };
             }
         }
+        if ext == "eml" || ext == "emlx" {
+            return mail::Letter::read(path).map_or(Extracted { failed: true, ..Default::default() }, |letter| self.mail(&letter, 0));
+        }
         match std::fs::read(path) {
             Ok(data) => self.bytes(&data, ext, 0),
             Err(_) => Extracted { failed: true, ..Default::default() },
@@ -104,7 +110,7 @@ impl Extractor {
 
     pub fn bytes(&self, data: &[u8], ext: &str, depth: u32) -> Extracted {
         if ext == "eml" || ext == "emlx" {
-            return self.mail(data, depth);
+            return self.mail(&mail::Letter::new(data.to_vec()), depth);
         }
         let text = match ext {
             "pdf" => {
@@ -128,19 +134,19 @@ impl Extractor {
     }
 
     /// E-Mail samt Inhalt der Anhänge, damit die Suche auch PDFs in E-Mails findet.
-    fn mail(&self, data: &[u8], depth: u32) -> Extracted {
-        let Some(message) = mail::parse(data) else { return Extracted { failed: true, ..Default::default() } };
+    fn mail(&self, letter: &mail::Letter, depth: u32) -> Extracted {
+        let Some(message) = letter.parse() else { return Extracted { failed: true, ..Default::default() } };
         let mut text = [&message.subject, &message.from, &message.to, &message.cc, &message.text].map(String::as_str).join("\n");
         let mut scans = false;
         for part in &message.attachments {
             text.push('\n');
             text.push_str(&part.name);
-            if part.inline || depth >= 2 { continue; }
+            if part.inline || part.size == 0 || depth >= 2 { continue; }
             if !supported(&part.ext) {
                 scans |= depth == 0 && self.wants_ocr(&part.ext);
                 continue;
             }
-            if let Some((_, content)) = mail::attachment(data, part.index) {
+            if let Some((_, content)) = letter.attachment(part.index) {
                 let inner = self.bytes(&content, &part.ext, depth + 1);
                 scans |= depth == 0 && inner.scans;
                 if let Some(inner) = inner.text {
@@ -149,7 +155,7 @@ impl Extractor {
                 }
             }
         }
-        Extracted { text: Some(cut(text)), failed: false, attachments: message.attachments, scans }
+        Extracted { text: Some(cut(text)), failed: false, attachments: message.attachments, scans, title: Some(message.subject), dated: message.date }
     }
 }
 

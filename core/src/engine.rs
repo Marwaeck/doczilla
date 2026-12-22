@@ -13,6 +13,11 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 mod filing;
+mod suggest;
+mod tax;
+
+/// Gilt in SQL für alles, was nicht aus Apple Mail stammt
+const NOT_MAILBOX: &str = "instr(path, '/Library/Mail/') = 0";
 
 type Emit = Box<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -76,6 +81,8 @@ pub struct Engine {
     scan_lock: Mutex<()>,
     wake: (Mutex<bool>, Condvar),
     stop: AtomicBool,
+    /// Gelerntes für Vorschläge, gültig für genau einen Stand
+    model: Mutex<Option<(Arc<Snapshot>, Arc<suggest::Model>)>>,
     extractor: Extractor,
     emit: Emit,
     /// Nur für Tests: bricht nach so vielen Dateien ab, als wäre die App mitten im Vorgang abgestürzt.
@@ -94,6 +101,8 @@ struct Assign {
     label: String,
     add_tags: Vec<i64>,
     remove_tags: Vec<i64>,
+    /// Vorschlag abgelehnt: kommt für diese Datei nicht wieder
+    refuse_tags: Vec<i64>,
     add_folders: Vec<i64>,
     remove_folders: Vec<i64>,
     /// Zahl, null (keine) oder "auto" (Regeln entscheiden)
@@ -124,6 +133,7 @@ impl Engine {
             scan_lock: Default::default(),
             wake: Default::default(),
             stop: AtomicBool::new(false),
+            model: Default::default(),
             extractor: Extractor { helper, ocr, temp: dir.join("tmp") },
             emit,
             dir: dir.to_path_buf(),
@@ -187,7 +197,9 @@ impl Engine {
         let (send, receive) = std::sync::mpsc::channel();
         let Ok(mut watcher) = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             // Lesezugriffe (auch die eigenen) sind keine Änderung.
-            if event.is_ok_and(|e| !e.kind.is_access()) { let _ = send.send(()); }
+            // Apple Mail schreibt ständig in seine Verwaltung. Nur neue oder geänderte Nachrichten zählen.
+            let counts = |path: &PathBuf| !path.to_str().is_some_and(kind::in_mailbox) || path.extension().is_some_and(|ext| ext == "emlx");
+            if event.is_ok_and(|e| !e.kind.is_access() && (e.paths.is_empty() || e.paths.iter().any(counts))) { let _ = send.send(()); }
         }) else { return };
         let mut watched: HashSet<String> = HashSet::new();
         while !self.stop.load(Ordering::Relaxed) {
@@ -315,7 +327,7 @@ impl Engine {
     pub fn index_batch(&self) -> Result<usize> {
         let mut db = self.connection()?;
         let ocr = self.ocr_enabled(&db);
-        let todo: Vec<(i64, String, String)> = db.prepare("SELECT id, path, ext FROM files WHERE indexed=0 AND missing=0 AND cloud=0 ORDER BY modified DESC LIMIT 24")?
+        let todo: Vec<(i64, String, String)> = db.prepare("SELECT id, path, ext FROM files WHERE indexed=0 AND missing=0 AND cloud=0 ORDER BY ext='emlx', modified DESC LIMIT 24")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
         if todo.is_empty() { return if ocr { self.ocr_next(&db) } else { Ok(0) }; }
         let queue = Mutex::new(todo.iter());
@@ -338,18 +350,22 @@ impl Engine {
             let current: Option<String> = tx.query_row("SELECT path FROM files WHERE id=?1", [id], |r| r.get(0)).optional()?;
             if extracted.failed && current.is_some() && current.as_ref() != read_from { continue; }
             tx.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
-            let state = match &extracted.text {
+            let mailbox = current.as_deref().is_some_and(kind::in_mailbox);
+            let parts: Vec<&mail::Attachment> = extracted.attachments.iter().filter(|part| !part.inline && !(mailbox && is_decoration(part))).collect();
+            // Nachrichten ohne Anhang erscheinen nirgends, ihr Text braucht keinen Platz.
+            let unused = mailbox && parts.is_empty() && !extracted.failed;
+            let state = match extracted.text.as_ref().filter(|_| !unused) {
                 Some(text) => { tx.execute("INSERT INTO fts (rowid, body) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", (id, text))?; 1 }
                 None if extracted.failed => 3,
                 None => 2,
             };
-            let state = if ocr && extracted.scans { 4 } else { state };
+            let state = if ocr && extracted.scans && !unused { 4 } else { state };
             tx.execute("DELETE FROM attachments WHERE file=?1", [id])?;
-            for part in extracted.attachments.iter().filter(|a| !a.inline) {
+            for part in parts {
                 tx.execute("INSERT INTO attachments (file, idx, name, size) SELECT ?1,?2,?3,?4 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
                     params![id, part.index as i64, part.name, part.size as i64])?;
             }
-            tx.execute("UPDATE files SET indexed=?2 WHERE id=?1", (id, state))?;
+            tx.execute("UPDATE files SET indexed=?2, title=?3, dated=?4 WHERE id=?1", params![id, state, extracted.title, extracted.dated])?;
         }
         let left = tx.query_row("SELECT count(*) FROM files WHERE indexed=0 AND missing=0 AND cloud=0", [], |r| r.get(0))?;
         tx.commit()?;
@@ -467,14 +483,17 @@ impl Engine {
         let search = |text: &str| content_hits(&db, text);
         let prepared: Vec<PreparedRule> = rules.iter().filter(|r| r.enabled).map(|r| PreparedRule::new(r, &search)).collect();
         let now = now_ms();
-        let mut files = db.prepare("SELECT f.id, path, ext, kind, f.size, created, modified, cloud, missing, count(a.id)
-            FROM files f LEFT JOIN attachments a ON a.file = f.id WHERE missing < 2 GROUP BY f.id")?;
+        let mut files = db.prepare(&format!("SELECT f.id, path, ext, kind, f.size, created, modified, cloud, missing, count(a.id), title, dated
+            FROM files f LEFT JOIN attachments a ON a.file = f.id WHERE missing < 2 GROUP BY f.id HAVING count(a.id) > 0 OR {NOT_MAILBOX}"))?;
         let mut files = files.query([])?;
         while let Some(r) = files.next()? {
             let path: String = r.get(1)?;
-            let file = File { id: r.get(0)?, name: file_name(&path).to_string(), fold_name: fold(file_name(&path)), fold_dir: fold(parent_dir(&path)),
-                path, ext: r.get(2)?, kind: r.get(3)?, size: r.get(4)?, created: r.get(5)?, modified: r.get(6)?, cloud: r.get(7)?,
-                missing: r.get::<_, i64>(8)? != 0, attachments: r.get(9)? };
+            let mailbox = kind::in_mailbox(&path);
+            let subject = r.get::<_, Option<String>>(10)?.filter(|title| mailbox && !title.trim().is_empty());
+            let name = subject.map_or_else(|| file_name(&path).to_string(), |title| title.split_whitespace().collect::<Vec<_>>().join(" "));
+            let file = File { id: r.get(0)?, fold_name: fold(&name), name, fold_dir: fold(parent_dir(&path)),
+                path, ext: r.get(2)?, kind: r.get(3)?, size: r.get(4)?, created: r.get(5)?, modified: r.get::<_, Option<i64>>(11)?.filter(|_| mailbox).map_or_else(|| r.get(6), Ok)?,
+                cloud: r.get(7)?, missing: r.get::<_, i64>(8)? != 0, attachments: r.get(9)?, mailbox };
             let id = file.id;
             shot.by_id.insert(id, shot.items.len());
             shot.items.push(rules::evaluate(file, manual.get(&id), &prepared, &shot.targets, now));
@@ -577,6 +596,10 @@ impl Engine {
             "filing_run" => json!(self.filing_run(arg(args, "entries")?)?),
             "filing_return" => json!(self.filing_return(arg(args, "moves")?)?),
             "filing_history" => self.filing_history()?,
+            "mail_connect" => self.mail_connect()?,
+            "suggest" => self.suggest(id()?)?,
+            "suggest_all" => self.suggest_all()?,
+            "tax_plan" => self.tax_plan(arg(args, "year")?, arg(args, "categories")?, arg(args, "tags")?)?,
             "scan" => { self.scan()?; Value::Null }
             "duplicates" => self.find_duplicates()?,
             "validate" => self.validate(arg(args, "deep")?)?,
@@ -615,10 +638,14 @@ impl Engine {
         let (mut favorites, mut unsorted, mut recent, mut missing, mut due, mut parts) = (0, 0, 0, 0, 0, 0);
         let mut kinds: BTreeMap<&str, i64> = BTreeMap::new();
         let now = now_ms();
+        let (mut all, mut mails) = (0, 0);
         for item in &shot.items {
+            let file = !item.file.mailbox as i64;
+            all += file;
+            mails += 1 - file;
             favorites += item.favorite as i64;
-            unsorted += item.unsorted() as i64;
-            recent += (now - item.file.modified <= 30 * 86_400_000) as i64;
+            unsorted += item.unsorted() as i64 * file;
+            recent += (now - item.file.modified <= 30 * 86_400_000) as i64 * file;
             missing += item.file.missing as i64;
             due += (item.due.is_some() && !item.due_done) as i64;
             parts += item.file.attachments;
@@ -642,7 +669,7 @@ impl Engine {
         }
         let status = self.status.lock().unwrap();
         Ok(json!({
-            "counts": {"all": shot.items.len(), "favorites": favorites, "unsorted": unsorted, "recent": recent, "missing": missing, "due": due, "attachments": parts},
+            "counts": {"all": all, "mail": mails, "favorites": favorites, "unsorted": unsorted, "recent": recent, "missing": missing, "due": due, "attachments": parts},
             "kinds": kinds,
             "categories": list("SELECT id, name, color FROM categories ORDER BY name COLLATE NOCASE", &|r| { let id = r.get(0)?;
                 Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "color": r.get::<_, String>(2)?, "count": count(&categories, id)})) })?,
@@ -653,7 +680,7 @@ impl Engine {
             "rules": load_rules(&db)?.into_iter().map(|rule| { let n = count(&rules, rule.id); let mut v = json!(rule); v["count"] = json!(n); v }).collect::<Vec<_>>(),
             "searches": list("SELECT id, name, body FROM searches ORDER BY name COLLATE NOCASE", &|r| Ok(json!({"id": r.get::<_, i64>(0)?,
                 "name": r.get::<_, String>(1)?, "query": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(Value::Null)})))?,
-            "sources": sources.iter().map(|(id, path)| json!({"id": id, "path": path, "name": file_name(path), "count": count(&source_counts, *id),
+            "sources": sources.iter().map(|(id, path)| json!({"id": id, "path": path, "name": if kind::in_mailbox(path) { "Apple Mail" } else { file_name(path) }, "mailbox": kind::in_mailbox(path), "count": count(&source_counts, *id),
                 "offline": status.offline.contains(path)})).collect::<Vec<_>>(),
             "settings": settings,
             "status": {"scanning": status.scanning, "index_left": status.index_left, "ocr_left": status.ocr_left, "offline": status.offline},
@@ -675,8 +702,8 @@ impl Engine {
                 content_hits = db.prepare("SELECT rowid FROM fts WHERE fts MATCH ?1")?.query_map([expression], |r| r.get(0))?.collect::<Result<_, _>>()?;
             }
             if query.scope == "duplicates" {
-                duplicates = db.prepare("SELECT id, hash FROM files WHERE missing=0 AND size > 0 AND hash IN
-                    (SELECT hash FROM files WHERE hash IS NOT NULL AND missing=0 AND size > 0 GROUP BY hash HAVING count(*) > 1)")?
+                duplicates = db.prepare(&format!("SELECT id, hash FROM files WHERE missing=0 AND size > 0 AND {NOT_MAILBOX} AND hash IN
+                    (SELECT hash FROM files WHERE hash IS NOT NULL AND missing=0 AND size > 0 AND {NOT_MAILBOX} GROUP BY hash HAVING count(*) > 1)"))?
                     .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
             }
             if query.scope == "source" {
@@ -767,6 +794,9 @@ impl Engine {
                             db.execute(&format!("DELETE FROM {table} WHERE file=?1 AND target=?2"), (id, target))?;
                         }
                     }
+                }
+                for target in &change.refuse_tags {
+                    db.execute("INSERT INTO file_tags VALUES (?1,?2,-1) ON CONFLICT DO UPDATE SET state=-1", (id, target))?;
                 }
                 let set = |column: &str, value: &dyn rusqlite::ToSql| -> Result<()> {
                     db.execute("INSERT OR IGNORE INTO file_meta (file) VALUES (?1)", [id])?;
@@ -860,11 +890,24 @@ impl Engine {
     pub fn add_source(&self, path: &str) -> Result<()> {
         let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
         if !Path::new(path).is_dir() { bail!("„{path}“ ist kein Ordner."); }
-        if let Some(outer) = self.sources()?.iter().find(|s| *s == path || is_inside(path, s)) {
+        if let Some(outer) = self.sources()?.iter().find(|s| *s == path || (is_inside(path, s) && !kind::in_mailbox(path))) {
             bail!("Dieser Ordner ist über „{}“ schon enthalten.", file_name(outer));
         }
         self.change(|db| insert_source(db, path))?;
         self.scan()
+    }
+
+    /// Nimmt das Postfach von Apple Mail als Speicherort auf. Ohne Festplattenvollzugriff verweigert macOS das Lesen.
+    fn mail_connect(&self) -> Result<Value> {
+        let path = PathBuf::from(std::env::var("HOME")?).join("Library/Mail");
+        match std::fs::read_dir(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!("Auf diesem Mac ist Apple Mail nicht eingerichtet."),
+            Err(_) => return Ok(json!({"access": false})),
+            Ok(_) => {}
+        }
+        let path = path.to_str().context("Ungültiger Pfad")?;
+        if !self.sources()?.iter().any(|source| source == path) { self.add_source(path)?; } else { self.scan()?; }
+        Ok(json!({"access": true}))
     }
 
     // MARK: Anzeigen
@@ -876,7 +919,8 @@ impl Engine {
         Ok(match attachment {
             None => preview::describe(Some(&path), &ext, &format!("file/{id}"), &|| std::fs::read(&path)),
             Some(index) => {
-                let (name, data) = mail::attachment(&std::fs::read(&path)?, index).context("Anhang nicht gefunden")?;
+                let (name, data) = mail::Letter::read(&path)?.attachment(index).context("Anhang nicht gefunden")?;
+                if data.is_empty() { return Ok(json!({"type": "none", "name": name, "reason": "Dieser Anhang ist leer oder noch nicht geladen. Öffne die E-Mail einmal in Apple Mail, dann erscheint er hier."})); }
                 let mut value = preview::describe(None, &kind::ext_of(&name), &format!("attachment/{id}/{index}"), &|| Ok(data.clone()));
                 value["name"] = json!(name);
                 value
@@ -886,7 +930,9 @@ impl Engine {
 
     /// Rohdaten eines Anhangs mit Dateinamen.
     pub fn attachment(&self, id: i64, index: usize) -> Result<(String, Vec<u8>)> {
-        mail::attachment(&std::fs::read(self.path_of(id)?)?, index).context("Anhang nicht gefunden")
+        let part = mail::Letter::read(&self.path_of(id)?)?.attachment(index).context("Anhang nicht gefunden")?;
+        if part.1.is_empty() { bail!("Der Anhang „{}“ ist leer oder noch nicht aus dem Postfach geladen.", part.0); }
+        Ok(part)
     }
 
     pub fn thumbnail(&self, id: i64, size: u32) -> Option<PathBuf> {
@@ -920,16 +966,16 @@ impl Engine {
 
     fn find_duplicates(&self) -> Result<Value> {
         let db = self.connection()?;
-        let todo: Vec<(i64, String)> = db.prepare("SELECT id, path FROM files WHERE hash IS NULL AND missing=0 AND cloud=0 AND size > 0
-            AND size IN (SELECT size FROM files WHERE missing=0 GROUP BY size HAVING count(*) > 1)")?
+        let todo: Vec<(i64, String)> = db.prepare(&format!("SELECT id, path FROM files WHERE hash IS NULL AND missing=0 AND cloud=0 AND size > 0 AND {NOT_MAILBOX}
+            AND size IN (SELECT size FROM files WHERE missing=0 AND {NOT_MAILBOX} GROUP BY size HAVING count(*) > 1)"))?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         for (done, (id, path)) in todo.iter().enumerate() {
             if done % 20 == 0 { (self.emit)("progress", json!({"what": "Dubletten suchen", "done": done, "total": todo.len()})); }
             if let Some(hash) = check::hash_file(Path::new(path)) { db.execute("UPDATE files SET hash=?2 WHERE id=?1", (id, hash))?; }
         }
         (self.emit)("progress", Value::Null);
-        let (groups, wasted): (i64, i64) = db.query_row("SELECT count(*), coalesce(sum(extra), 0) FROM (SELECT (count(*) - 1) * size AS extra FROM files
-            WHERE hash IS NOT NULL AND missing=0 AND size > 0 GROUP BY hash HAVING count(*) > 1)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (groups, wasted): (i64, i64) = db.query_row(&format!("SELECT count(*), coalesce(sum(extra), 0) FROM (SELECT (count(*) - 1) * size AS extra FROM files
+            WHERE hash IS NOT NULL AND missing=0 AND size > 0 AND {NOT_MAILBOX} GROUP BY hash HAVING count(*) > 1)"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(json!({"groups": groups, "wasted": wasted}))
     }
 
@@ -983,8 +1029,8 @@ impl Engine {
 
     fn export(&self, target: &Path) -> Result<Value> {
         let shot = self.shot();
-        let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
-        let day = |ms: i64| chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default();
+        let quote = tax::cell;
+        let day = tax::day;
         let ids = self.last.lock().unwrap().ids.clone();
         let mut out = String::from("\u{feff}Name;Speicherort;Kategorie;Tags;Ordner;Größe in Byte;Geändert;Frist;Notiz\r\n");
         for item in ids.iter().filter_map(|id| shot.get(*id).ok()) {
@@ -1010,7 +1056,7 @@ fn archive_of(db: &Connection) -> Result<Option<String>> {
 fn insert_source(db: &Connection, path: &str) -> Result<()> {
     // Enthaltene Speicherorte gehen im neuen auf.
     let inner: Vec<(i64, String)> = db.prepare("SELECT id, path FROM sources")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    for (id, old) in inner { if is_inside(&old, path) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
+    for (id, old) in inner { if is_inside(&old, path) && !kind::in_mailbox(&old) { exec(db, "DELETE FROM sources WHERE id=?1", id)?; } }
     db.execute("INSERT INTO sources (path) VALUES (?1)", [path])?;
     store::log(db, &format!("Speicherort hinzugefügt: {path}"))
 }
@@ -1021,10 +1067,15 @@ fn exec(db: &Connection, sql: &str, id: i64) -> Result<()> {
 }
 
 fn summary(item: &Item) -> Value {
-    json!({"id": item.file.id, "name": item.file.name, "dir": parent_dir(&item.file.path), "ext": item.file.ext, "kind": item.file.kind,
+    json!({"id": item.file.id, "name": item.file.name, "dir": parent_dir(&item.file.path), "path": item.file.path, "mailbox": item.file.mailbox, "ext": item.file.ext, "kind": item.file.kind,
         "size": item.file.size, "modified": item.file.modified, "category": item.category, "tags": item.tags, "folders": item.folders,
         "favorite": item.favorite, "due": item.due, "due_done": item.due_done, "missing": item.file.missing, "cloud": item.file.cloud,
         "has_note": !item.note.is_empty(), "attachment_count": item.file.attachments})
+}
+
+/// Bildchen aus Signaturen und Prüfdaten, die niemand als Anhang sucht
+fn is_decoration(part: &mail::Attachment) -> bool {
+    ["p7s", "p7m", "asc", "sig"].contains(&part.ext.as_str()) || (kind::kind_of(&part.ext) == "image" && part.size < 60_000)
 }
 
 fn load_rules(db: &Connection) -> Result<Vec<Rule>> {

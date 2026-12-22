@@ -10,15 +10,15 @@ export async function checkUpdate(quiet = false) {
   S.update = result;
   fire('status'); fire('update');
   if (found && (!quiet || found.version !== before)) toast(`DocZilla ${found.version} ist da.`, { action: 'Ansehen', run: installUpdate });
-  else if (!quiet) toast(result.dir ? `DocZilla ${result.version} ist aktuell.` : 'Es ist noch kein Update-Ordner festgelegt. Du findest ihn in den Einstellungen.');
+  else if (!quiet) result.github_error ? toast(result.github_error, { bad: true }) : toast(result.dir || result.repo ? `DocZilla ${result.version} ist aktuell.` : 'Es ist noch kein Update-Ordner festgelegt. Du findest ihn in den Einstellungen.');
 }
 export async function installUpdate() {
-  const { update, version, installable } = S.update;
+  const { update, version, installable, github } = S.update;
   if (!installable) return toast('Updates gehen nur, wenn DocZilla als App gestartet wurde.', { bad: true });
   const ok = await ask({ title: `DocZilla ${update.version} installieren?`, ok: 'Installieren und neu starten',
     text: `${update.notes ? `${update.notes.trim()}\n\n` : ''}Du nutzt Version ${version}. Vor dem Update wird deine Datenbank gesichert. Deine Dateien sind davon nicht betroffen.` });
   if (!ok) return;
-  toast('Das Update wird geprüft und installiert.');
+  toast(github ? 'Das Update wird von GitHub geladen, geprüft und installiert.' : 'Das Update wird geprüft und installiert.');
   await shell('update_install', { version: update.version });
 }
 export async function chooseUpdateDir() { if (await shell('choose_update_dir')) await checkUpdate(); }

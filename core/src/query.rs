@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Query {
-    /// all, favorites, recent, unsorted, due, missing, category, tag, folder, source, rule, duplicates
+    /// all, favorites, recent, unsorted, mail, due, missing, category, tag, folder, source, rule, duplicates
     pub scope: String,
     pub id: Option<i64>,
     pub text: String,
@@ -100,7 +100,12 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
         "note" => fold(&item.note).contains(value),
         _ => false,
     };
+    // Das Postfach drängt sich beim Blättern nicht zwischen die Dateien. Suche und Filter finden es trotzdem.
+    let browsing = ["", "all", "recent", "unsorted"].contains(&query.scope.as_str()) && query.text.trim().is_empty()
+        && query.kinds.is_empty() && query.categories.is_empty() && query.tags.is_empty();
     let in_scope = |item: &Item| match query.scope.as_str() {
+        _ if browsing && item.file.mailbox => false,
+        "mail" => item.file.mailbox,
         "favorites" => item.favorite,
         "recent" => ctx.now - item.file.modified <= 30 * 86_400_000,
         "unsorted" => item.unsorted(),

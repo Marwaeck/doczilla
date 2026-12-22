@@ -1,6 +1,7 @@
-use crate::kind::ext_of;
+use crate::{fold, kind::ext_of};
 use mail_parser::{Address, MessageParser, MimeHeaders};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Attachment {
@@ -51,6 +52,62 @@ fn attachment_label(part: &mail_parser::MessagePart, index: usize) -> String {
     let ext = part.content_type().and_then(|t| t.subtype()).map(|s| match s { "jpeg" => "jpg", "plain" => "txt", other => other });
     match ext { Some(ext) if ext.len() <= 5 => format!("Anhang {}.{ext}", index + 1), _ => format!("Anhang {}", index + 1) }
 }
+
+/// Eine E-Mail mit den Anhängen, die Apple Mail als eigene Dateien daneben ablegt.
+pub struct Letter {
+    data: Vec<u8>,
+    stored: Vec<PathBuf>,
+}
+
+impl Letter {
+    pub fn read(path: &Path) -> std::io::Result<Letter> {
+        Ok(Letter { data: std::fs::read(path)?, stored: stored_parts(path) })
+    }
+
+    pub fn new(data: Vec<u8>) -> Letter { Letter { data, stored: vec![] } }
+
+    pub fn parse(&self) -> Option<Mail> {
+        let mut mail = parse(&self.data)?;
+        for index in 0..mail.attachments.len() {
+            if let Some(path) = self.stored_for(&mail.attachments, index) {
+                mail.attachments[index].size = path.metadata().map_or(0, |m| m.len() as usize);
+            }
+        }
+        Some(mail)
+    }
+
+    /// Name und Inhalt. Leer ist der Inhalt, wenn Apple Mail den Anhang noch nicht geladen hat.
+    pub fn attachment(&self, index: usize) -> Option<(String, Vec<u8>)> {
+        let (name, content) = attachment(&self.data, index)?;
+        if !content.is_empty() || self.stored.is_empty() { return Some((name, content)); }
+        let parts = parse(&self.data)?.attachments;
+        let content = self.stored_for(&parts, index).and_then(|path| std::fs::read(path).ok()).unwrap_or_default();
+        Some((name, content))
+    }
+
+    /// Ausgelagerte Datei zu einem Anhang ohne Inhalt. Gleiche Namen zählen der Reihe nach.
+    fn stored_for(&self, parts: &[Attachment], index: usize) -> Option<&PathBuf> {
+        let empty: Vec<&Attachment> = parts.iter().filter(|p| p.size == 0).collect();
+        let wanted = parts.get(index).filter(|p| p.size == 0)?;
+        let name = fold(&wanted.name);
+        let nth = parts[..index].iter().filter(|p| p.size == 0 && fold(&p.name) == name).count();
+        let named = self.stored.iter().filter(|path| path.file_name().is_some_and(|n| fold(&n.to_string_lossy()) == name)).nth(nth);
+        named.or_else(|| self.stored.first().filter(|_| self.stored.len() == 1 && empty.len() == 1))
+    }
+}
+
+/// `…/Messages/42.partial.emlx` hat seine Anhänge in `…/Attachments/42/<Teil>/<Name>`.
+fn stored_parts(path: &Path) -> Vec<PathBuf> {
+    let Some(number) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".partial.emlx")) else { return vec![] };
+    let Some(root) = path.parent().and_then(Path::parent) else { return vec![] };
+    let mut list: Vec<PathBuf> = walkdir::WalkDir::new(root.join("Attachments").join(number)).min_depth(2).max_depth(2).into_iter().flatten()
+        .filter(|e| e.file_type().is_file() && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.into_path()).collect();
+    list.sort();
+    list
+}
+
+/// Die Nachricht ohne den Rahmen von Apple Mail, lesbar für jedes Mailprogramm.
+pub fn plain(data: &[u8]) -> &[u8] { strip_emlx(data) }
 
 pub fn parse(data: &[u8]) -> Option<Mail> {
     let message = MessageParser::default().parse(strip_emlx(data))?;

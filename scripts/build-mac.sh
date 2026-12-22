@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 VERSION="${DOCZILLA_VERSION:-$(sed -n 's/.*"version": "\(.*\)".*/\1/p' app/tauri.conf.json)}"
 # Hier sucht die App nach neuen Fassungen, und hier legt dieses Skript sie ab.
 export DOCZILLA_UPDATES="${DOCZILLA_UPDATES:-$PWD/dist/updates}"
+# Aus den Releases dieses Repositories holen auch andere Macs ihre Updates. Leer: nur der Ordner.
+export DOCZILLA_REPO="${DOCZILLA_REPO-Marwaeck/doczilla}"
 export TAURI_CONFIG="{\"version\":\"$VERSION\"}"
 cargo build --release -p doczilla --features tauri/custom-protocol
 

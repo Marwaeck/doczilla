@@ -284,3 +284,11 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .planhint { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; margin-top: 3px; } .planhint .codicon { font-size: 14px; color: var(--gold); } .planhint .codicon-info { color: var(--blue); } .planhint.stop .codicon { color: var(--red); }
 .batch { padding: 6px 16px 10px; border-bottom: 1px solid var(--line); } .batchhead { display: flex; align-items: center; gap: 12px; min-height: 28px; }
 .moved { display: flex; align-items: center; gap: 8px; padding: 3px 0; } .moved .codicon-error { color: var(--red); } .moved .btn, .batchhead .btn { min-height: 22px; padding: 1px 9px; }
+
+/* Vorschläge und Steuerexport */
+.chip.hint { border-style: dashed; padding: 0 2px 0 0; background: none; } .chip.hint .take { display: inline-flex; align-items: center; gap: 4px; height: 100%; padding: 0 6px 0 3px; } .chip.hint .take:hover { color: var(--accent); }
+.hintline { display: flex; align-items: center; gap: 8px; min-height: 22px; } .hintline .chips { flex: none; max-width: 45%; } .planrow.off .hintline { opacity: .55; }
+label.planrow { cursor: default; } .dialog label.planrow input[type=checkbox] { margin-top: 4px; }
+.taxhead { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; } .taxhead select { flex: none; min-width: 110px; } .taxhead .chips { flex-wrap: wrap; overflow: auto; max-height: 92px; }
+.pickchip { height: 24px; padding: 0 9px 0 6px; gap: 5px; color: var(--soft); } .pickchip.on { color: var(--text); border-color: var(--accent); background: var(--pick); }
+.planempty { padding: 26px 16px; color: var(--soft); text-align: center; } .btn.slim { min-height: 22px; padding: 1px 9px; }

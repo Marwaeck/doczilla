@@ -12,7 +12,10 @@ pub fn describe(path: Option<&Path>, ext: &str, url: &str, load: &dyn Fn() -> st
     macro_rules! data { () => { match read() { Ok(data) => data, Err(value) => return value } } }
     match ext {
         "pdf" => json!({"type": "pdf", "url": url}),
-        "eml" | "emlx" => match mail::parse(&data!()) {
+        "eml" | "emlx" => match match path {
+            Some(path) => mail::Letter::read(path).ok().and_then(|letter| letter.parse()),
+            None => mail::parse(&data!()),
+        } {
             Some(mail) => json!({"type": "mail", "subject": mail.subject, "from": mail.from, "to": mail.to, "cc": mail.cc,
                 "date": mail.date, "html": mail.html, "text": mail.text, "attachments": mail.attachments}),
             None => json!({"type": "none", "reason": "Die E-Mail ist beschädigt oder leer."}),

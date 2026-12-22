@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 use tauri_plugin_opener::OpenerExt;
 
@@ -170,14 +171,29 @@ fn update_dir(core: &Engine) -> Option<PathBuf> {
     core.setting("update_dir").and_then(|dir| dir.as_str().map(PathBuf::from)).or(update::DEFAULT_DIR.map(PathBuf::from))
 }
 
-/// Aktuelle Version, Update-Ordner und die neuere Fassung, falls es eine gibt.
+/// GitHub als Quelle, sofern eingebaut und nicht abgeschaltet
+fn update_repo(core: &Engine) -> Option<&'static str> {
+    update::REPO.filter(|repo| !repo.is_empty() && core.setting("update_github") != Some(json!(false)))
+}
+
+/// Sucht im Ordner und auf GitHub. Liefert die höchste neuere Fassung, ihren Ordner und was bei GitHub schiefging.
+fn look_for_update(core: &Engine, current: &str) -> doczilla_core::Result<(Option<(update::Update, bool)>, PathBuf, Option<String>)> {
+    let cache = core.dir.join("update-github");
+    let folder = match update_dir(core) { Some(dir) => update::find(&dir, current)?, None => None };
+    let github = update_repo(core).map(|repo| update::fetch(repo, update::MANIFEST, &cache, Duration::from_secs(40)).and_then(|_| update::find(&cache, current)));
+    let (github, error) = match github { Some(Err(error)) => (None, Some(format!("{error:#}"))), Some(Ok(found)) => (found, None), None => (None, None) };
+    Ok((update::newer(folder, github), cache, error))
+}
+
+/// Aktuelle Version, Quellen und die neuere Fassung, falls es eine gibt.
 #[tauri::command]
 async fn update_check(app: AppHandle, core: Core<'_>) -> Result<Value, String> {
     let (core, version) = (core.inner().clone(), app.package_info().version.to_string());
     background(move || {
-        let dir = update_dir(&core);
-        let found = match &dir { Some(dir) => update::find(dir, &version)?, None => None };
-        Ok(json!({"version": version, "dir": dir, "update": found, "installable": update::bundle().is_some()}))
+        let (found, _, error) = look_for_update(&core, &version)?;
+        let from_github = found.as_ref().is_some_and(|(_, github)| *github);
+        Ok(json!({"version": version, "dir": update_dir(&core), "repo": update::REPO.filter(|repo| !repo.is_empty()), "github": from_github, "github_error": error,
+            "update": found.map(|(update, _)| update), "installable": update::bundle().is_some()}))
     }).await
 }
 
@@ -187,16 +203,38 @@ async fn update_install(app: AppHandle, core: Core<'_>, version: String) -> Resu
     let (core, current) = (core.inner().clone(), app.package_info().version.to_string());
     let engine = core.clone();
     background(move || {
-        let dir = update_dir(&core).ok_or_else(|| doczilla_core::anyhow!("Es ist kein Update-Ordner festgelegt."))?;
         let bundle = update::bundle().ok_or_else(|| doczilla_core::anyhow!("Updates gehen nur, wenn DocZilla als App gestartet wurde."))?;
-        let found = update::find(&dir, &current)?.filter(|found| found.version == version)
+        let (found, cache, _) = look_for_update(&core, &current)?;
+        let (found, github) = found.filter(|(found, _)| found.version == version)
             .ok_or_else(|| doczilla_core::anyhow!("Diese Version liegt nicht mehr bereit. Bitte suche noch einmal nach Updates."))?;
+        let dir = if github {
+            update::fetch(update_repo(&core).unwrap_or_default(), &found.file, &cache, Duration::from_secs(900))?;
+            cache.clone()
+        } else { update_dir(&core).unwrap_or_default() };
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
         core.snapshot_db(&core.dir.join("sicherungen").join(format!("vor-update-{version}-{stamp}.sqlite")))?;
-        update::install(&dir, &found, &bundle, &core.dir.join("vorige-version/DocZilla.app"))
+        let done = update::install(&dir, &found, &bundle, &core.dir.join("vorige-version/DocZilla.app"));
+        let _ = std::fs::remove_dir_all(&cache);
+        done
     }).await?;
     engine.stop();
     app.restart();
+}
+
+/// Öffnet die Systemeinstellungen beim Festplattenvollzugriff, den macOS für das Postfach verlangt.
+#[tauri::command]
+fn open_disk_access(app: AppHandle) -> Result<(), String> {
+    app.opener().open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles", None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Belege eines Jahres als ZIP sichern. Das Ziel bestimmt der Dialog.
+#[tauri::command]
+async fn tax_export(app: AppHandle, core: Core<'_>, year: i32, ids: Vec<i64>) -> Result<Option<Value>, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let Some(target) = app.dialog().file().set_title("Belege sichern").set_file_name(format!("Belege {year}.zip")).blocking_save_file() else { return Ok(None) };
+        core.tax_export(&target.into_path()?, year, &ids).map(Some)
+    }).await
 }
 
 #[tauri::command]
@@ -222,7 +260,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &Submenu::with_items(app, "Ablage", true, &[
             &item("add_source", "Speicherort hinzufügen …", Some("CmdOrCtrl+O"))?, &item("scan", "Neu einlesen", Some("CmdOrCtrl+R"))?, &line()?,
             &item("new_folder", "Neuer Ordner", Some("CmdOrCtrl+N"))?, &item("new_rule", "Neue Regel", Some("CmdOrCtrl+Shift+N"))?, &line()?,
-            &item("export", "Liste exportieren …", None)?, &item("validate", "Datenbank prüfen", None)?, &line()?,
+            &item("export", "Liste exportieren …", None)?, &item("tax", "Steuerexport …", None)?, &item("suggestions", "Vorschläge durchsehen …", None)?, &item("validate", "Datenbank prüfen", None)?, &line()?,
             &item("close_tab", "Tab schließen", Some("CmdOrCtrl+W"))?,
         ])?,
         &Submenu::with_items(app, "Bearbeiten", true, &[
@@ -241,6 +279,40 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::minimize(app, Some("Im Dock ablegen"))?, &PredefinedMenuItem::maximize(app, Some("Zoomen"))?,
         ])?,
     ])
+}
+
+/// Holt das Fenster nach vorn, auch wenn es geschlossen, verkleinert oder ausgeblendet ist.
+fn show_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+const TRAY: &str = "menueleiste";
+
+/// Symbol in der Menüleiste. Die Einträge tragen das Kürzel "tray:" und holen zuerst das Fenster nach vorn.
+fn tray(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, format!("tray:{id}"), text, true, None::<&str>);
+    let line = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(app, &[
+        &item("show", "DocZilla öffnen")?, &line()?,
+        &item("find", "Suchen …")?, &item("quick_open", "Datei öffnen …")?, &line()?,
+        &item("add_source", "Speicherort hinzufügen …")?, &item("scan", "Neu einlesen")?, &line()?,
+        &item("update", "Nach Updates suchen …")?, &item("settings", "Einstellungen …")?, &line()?,
+        &PredefinedMenuItem::quit(app, Some("DocZilla beenden"))?,
+    ])?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/menueleiste.png"))?;
+    TrayIconBuilder::with_id(TRAY).icon_templated(icon).tooltip("DocZilla").menu(&menu).build(app)?.set_visible(visible)
+}
+
+#[tauri::command]
+fn tray_visible(app: AppHandle, core: Core<'_>, visible: bool) -> Result<(), String> {
+    core.call("setting", &json!({"key": "menubar", "value": visible})).map_err(|e| format!("{e:#}"))?;
+    app.tray_by_id(TRAY).map_or(Ok(()), |tray| tray.set_visible(visible)).map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -264,12 +336,22 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .menu(menu)
-        .on_menu_event(|app, event| { let _ = app.emit("menu", event.id().as_ref()); })
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            let id = match id.strip_prefix("tray:") { Some(id) => { show_window(app); id } None => id };
+            if id != "show" { let _ = app.emit("menu", id); }
+        })
+        // Schließen blendet das Fenster nur aus. Beendet wird über das Menü oder Cmd+Q.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if cfg!(target_os = "macos") { api.prevent_close(); let _ = window.hide(); }
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("doc", |context, request, responder| {
             let core = context.app_handle().try_state::<Arc<Engine>>().map(|core| core.inner().clone());
             std::thread::spawn(move || responder.respond(files::serve(core.as_deref(), &request)));
         })
-        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir])
+        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export])
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };
@@ -294,9 +376,15 @@ fn main() {
                 Err(_) => window,
             };
             window.build()?;
+            tray(app.handle(), core.setting("menubar") != Some(json!(false)))?;
             core.start();
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("DocZilla konnte nicht starten");
+        .build(tauri::generate_context!())
+        .expect("DocZilla konnte nicht starten")
+        .run(|_app, _event| {
+            // Klick auf das Dock-Symbol
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event { show_window(_app); }
+        });
 }

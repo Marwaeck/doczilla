@@ -7,6 +7,9 @@ import { closeActive, cycle, draw as drawEditor, findInDocument, openTab, restor
 import './sidebar.js';
 import { drawPanel } from './panel.js';
 import { checkUpdate, installUpdate, watchUpdates } from './update.js';
+import { connectMail } from './mailbox.js';
+import { reviewSuggestions } from './suggest.js';
+import { taxExport } from './tax.js';
 import { fileAway, setupArchive, showHistory } from './filing.js';
 
 const mac = /Mac/.test(navigator.platform);
@@ -24,6 +27,7 @@ const COMMANDS = {
   duplicates: ['Dubletten suchen', 'copy', act.findDuplicates], backup: ['Datenbank sichern …', 'save-as', () => act.saveAs('backup')], export: ['Aktuelle Liste als CSV exportieren …', 'export', () => act.saveAs('export')],
   file_away: ['Auswahl in Ablage verschieben …', 'archive', async () => (S.data.archive || await setupArchive()) && (S.selection.size ? fileAway(await list.fullRows()) : toast('Wähle zuerst Dateien in der Liste aus.'))],
   moves: ['Verlauf der verschobenen Dateien', 'history', showHistory],
+  suggestions: ['Vorschläge für Kategorie und Tags durchsehen', 'lightbulb', reviewSuggestions], tax: ['Steuerexport: Belege eines Jahres als ZIP …', 'file-zip', taxExport], connect_mail: ['Apple Mail verbinden …', 'mail', connectMail],
   update: ['Nach Updates suchen', 'cloud-download', () => checkUpdate()],
   save_search: ['Suche speichern', 'save', act.saveSearch], undo: ['Letzte Zuordnung rückgängig machen', 'discard', act.undo, '⌘Z'], settings: ['Einstellungen', 'settings-gear', () => openTab({ type: 'settings' }), '⌘,'],
   sidebar: ['Seitenleiste ein- oder ausblenden', 'layout-sidebar-left', toggle('sidebar'), '⌘B'], inspector: ['Eigenschaften ein- oder ausblenden', 'layout-sidebar-right', toggle('inspector'), '⌘I'], panel: ['Unteren Bereich ein- oder ausblenden', 'layout-panel', toggle('panel'), '⌘J'],
@@ -36,7 +40,7 @@ const palette = () => quickPick({ placeholder: 'Befehl suchen', items: Object.va
 /** Datei schnell öffnen, ohne die Liste zu verändern. */
 const quickOpen = () => quickPick({ placeholder: 'Datei nach Namen öffnen', items: async (text) => {
   const rows = await api('lookup', { query: { scope: 'all', text, sort: 'modified', desc: true }, limit: 40 });
-  return rows.map((r) => ({ text: r.name, detail: r.dir, kind: r.kind, run: () => openTab({ type: 'file', id: r.id, title: r.name, kind: r.kind, category: r.category }) }));
+  return rows.map((r) => ({ text: r.name, detail: r.mailbox ? 'Apple Mail' : r.dir, kind: r.kind, run: () => openTab({ type: 'file', id: r.id, title: r.name, kind: r.kind, category: r.category }) }));
 } });
 
 function run(id) {

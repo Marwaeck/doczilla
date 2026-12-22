@@ -194,8 +194,11 @@ fn projekte_werden_nur_kopiert_und_eingaben_geprueft() {
 fn alte_datenbank_wird_erweitert() {
     let lab = lab();
     let path = lab.base.join("Daten/doczilla.sqlite");
-    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE moves; PRAGMA user_version = 1;").unwrap();
-    let engine = start(&lab.base);
-    assert_eq!(engine.call("filing_history", &json!({})).unwrap(), json!([]));
-    assert_eq!(engine.call("query", &json!({"query": {}, "limit": 10})).unwrap()["total"], 5);
+    let older = "ALTER TABLE files DROP COLUMN title; ALTER TABLE files DROP COLUMN dated;";
+    for back in [format!("{older} DROP TABLE moves; PRAGMA user_version = 1;"), format!("{older} PRAGMA user_version = 2;")] {
+        rusqlite::Connection::open(&path).unwrap().execute_batch(&back).unwrap();
+        let engine = start(&lab.base);
+        assert_eq!(engine.call("filing_history", &json!({})).unwrap(), json!([]));
+        assert_eq!(engine.call("query", &json!({"query": {}, "limit": 10})).unwrap()["total"], 5);
+    }
 }

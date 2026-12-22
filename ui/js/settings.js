@@ -2,6 +2,9 @@ import { h, plural } from './dom.js';
 import { api, layout, on, S, shell } from './store.js';
 import * as act from './actions.js';
 import { checkUpdate, chooseUpdateDir, installUpdate } from './update.js';
+import { connectMail, disconnectMail, mailbox } from './mailbox.js';
+import { reviewSuggestions } from './suggest.js';
+import { taxExport } from './tax.js';
 import { archiveOff, chooseArchive, setupArchive, showHistory } from './filing.js';
 
 export function settingsView() {
@@ -10,9 +13,15 @@ export function settingsView() {
   const draw = () => form.replaceChildren(...[
     h('h2', { style: { 'margin-top': 0 } }, 'Darstellung'),
     setting('Farbschema', 'Automatisch folgt der Einstellung von macOS.', h('select', { onchange: (e) => act.setTheme(e.target.value) }, [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, t]) => h('option', { value: v, selected: layout.theme === v }, t)))),
+    setting('Symbol in der Menüleiste', 'Öffnet DocZilla, die Suche und die Einstellungen von oben rechts am Bildschirm.', h('input', { type: 'checkbox', ariaLabel: 'Symbol in der Menüleiste', checked: S.data.settings.menubar !== false, onchange: (e) => shell('tray_visible', { visible: e.target.checked }) })),
     h('h2', 'Speicherorte'),
-    ...S.data.sources.map((s) => setting(s.name, `${s.path}, ${plural(s.count, 'Datei', 'Dateien')}${s.offline ? ', nicht erreichbar' : ''}`, h('button.btn', { onclick: () => api('source_remove', { id: s.id }) }, 'Entfernen'))),
+    ...S.data.sources.filter((s) => !s.mailbox).map((s) => setting(s.name, `${s.path}, ${plural(s.count, 'Datei', 'Dateien')}${s.offline ? ', nicht erreichbar' : ''}`, h('button.btn', { onclick: () => api('source_remove', { id: s.id }) }, 'Entfernen'))),
     setting('Weiterer Ordner', 'DocZilla liest den Ordner samt Unterordnern und beobachtet Änderungen.', h('button.btn', { onclick: act.addSource }, 'Hinzufügen …')),
+    setting('Apple Mail', !mailbox() ? 'Zeigt E-Mails mit Anhang direkt aus deinem Postfach. DocZilla liest nur und ändert dort nichts.' : mailbox().offline ? 'macOS verweigert gerade den Zugriff auf das Postfach.' : `Verbunden, ${plural(S.data.counts.mail, 'E-Mail', 'E-Mails')} mit Anhang. DocZilla liest nur.`,
+      [mailbox()?.offline && h('button.btn.main', { onclick: connectMail }, 'Zugriff erlauben …'), ' ', mailbox() ? h('button.btn', { onclick: disconnectMail }, 'Trennen …') : h('button.btn', { onclick: connectMail }, 'Verbinden …')]),
+    h('h2', 'Zuordnen und auswerten'),
+    setting('Vorschläge', 'DocZilla lernt aus deiner bisherigen Ordnung und schlägt Kategorie und Tags vor. Nur auf diesem Mac, übernommen wird nichts von selbst.', h('button.btn', { onclick: reviewSuggestions }, 'Durchsehen …')),
+    setting('Steuerexport', 'Kopiert die Belege eines Jahres mit einer Übersichtstabelle in ein ZIP.', h('button.btn', { onclick: taxExport }, 'Belege wählen …')),
     h('h2', 'Zentrale Ablage'),
     ...(S.data.archive ? [setting('Ablageordner', S.data.archive, h('button.btn', { onclick: chooseArchive }, 'Anderen Ordner wählen …')),
       setting('Verlauf', 'Zeigt jede verschobene Datei und legt sie auf Wunsch an ihren alten Ort zurück.', h('button.btn', { onclick: showHistory }, 'Verlauf zeigen')),
@@ -29,6 +38,8 @@ export function settingsView() {
     setting(S.update ? `Version ${S.update.version}` : 'Version', S.update?.update ? `Version ${S.update.update.version} liegt bereit.` : 'Installiert wird nur, wenn du es bestätigst.',
       S.update?.update ? h('button.btn.main', { onclick: installUpdate }, 'Installieren …') : h('button.btn', { onclick: () => checkUpdate() }, 'Nach Updates suchen')),
     setting('Automatisch suchen', 'Kurz nach dem Start und danach alle sechs Stunden.', h('input', { type: 'checkbox', ariaLabel: 'Automatisch nach Updates suchen', checked: S.data.settings.update_auto !== false, onchange: (e) => api('setting', { key: 'update_auto', value: e.target.checked }) })),
+    S.update?.repo && setting('Updates von GitHub', S.data.settings.update_github === false ? 'Ausgeschaltet. DocZilla sucht nur im Update-Ordner.' : S.update.github_error || `Verbunden mit ${S.update.repo}. Übertragen wird nur die Anfrage nach der neuesten Version.`,
+      h('input', { type: 'checkbox', ariaLabel: 'Updates von GitHub', checked: S.data.settings.update_github !== false, onchange: async (e) => { await api('setting', { key: 'update_github', value: e.target.checked }); S.data.settings.update_github = e.target.checked; await checkUpdate(true); } })),
     setting('Update-Ordner', S.update?.dir || 'Noch nicht festgelegt', h('button.btn', { onclick: chooseUpdateDir }, 'Ordner wählen …')),
     h('h2', 'Originaldateien'),
     h('p.soft', { style: { 'max-width': '65ch' } }, 'DocZilla liest Originale nur. Verschoben wird eine Datei ausschließlich, wenn du sie auswählst und das Verschieben bestätigst. Regeln, Tags und Ordner bewegen nie etwas auf der Festplatte.')].filter(Boolean));

@@ -53,3 +53,8 @@ pub fn mime_of(ext: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+/// Gehört der Pfad zum Postfach von Apple Mail? Dort wird nur gelesen, und nur Nachrichten mit Anhang erscheinen in der App.
+pub fn in_mailbox(path: &str) -> bool {
+    path.contains("/Library/Mail/") || path.ends_with("/Library/Mail")
+}
