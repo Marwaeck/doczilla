@@ -1,7 +1,7 @@
 use crate::extract::{Extractor, Ocr};
 use crate::query::{self, Query};
 use crate::rules::{self, Action, File, Item, Manual, PreparedRule, Rule, Targets};
-use crate::{check, file_name, fold, glimpse, invoice, is_inside, kind, mail, native, now_ms, parent_dir, preview, scan, store, thumbs};
+use crate::{check, file_name, fold, glimpse, invoice, is_inside, kind, letter, mail, native, now_ms, parent_dir, preview, scan, store, thumbs};
 use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -13,12 +13,16 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub mod bills;
+pub mod binder;
+mod facts;
 mod filing;
 mod suggest;
 mod tax;
 
 /// Gilt in SQL für alles, was nicht aus Apple Mail stammt
 const NOT_MAILBOX: &str = "instr(path, '/Library/Mail/') = 0";
+
+use binder::PdfPart;
 
 type Emit = Box<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -67,10 +71,16 @@ struct LastResult {
 struct Undo {
     label: String,
     files: Vec<i64>,
-    meta: Vec<(i64, i64, Option<i64>, Option<i64>, String, Option<String>, i64)>,
+    meta: Vec<Meta>,
+    fields: Vec<(i64, i64, String)>,
+    relations: Vec<(i64, i64)>,
     tags: Vec<(i64, i64, i64)>,
     folders: Vec<(i64, i64, i64)>,
 }
+
+/// Zeile aus file_meta: Datei, dann alle Angaben in der Reihenfolge von META
+type Meta = (i64, i64, Option<i64>, Option<i64>, String, Option<String>, i64, Option<String>, Option<String>);
+const META: &str = "file, category_manual, category, favorite, note, due, due_done, sender, day";
 
 pub struct Engine {
     pub dir: PathBuf,
@@ -116,6 +126,16 @@ struct Assign {
     #[serde(deserialize_with = "given")]
     due: Option<Value>,
     due_done: Option<bool>,
+    /// Name, null (kein Absender) oder "auto"
+    #[serde(deserialize_with = "given")]
+    sender: Option<Value>,
+    /// JJJJ-MM-TT oder null (automatisch)
+    #[serde(deserialize_with = "given")]
+    day: Option<Value>,
+    /// Feld -> Wert, null leert das Feld
+    fields: HashMap<i64, Option<String>>,
+    link: Vec<i64>,
+    unlink: Vec<i64>,
 }
 
 fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
@@ -371,6 +391,7 @@ impl Engine {
             };
             // Nachrichten ohne Anhang und ohne Rechnung erscheinen nirgends, ihr Text braucht keinen Platz.
             let unused = mailbox && parts.is_empty() && !billed && !extracted.failed;
+            if unused { exec(&tx, "DELETE FROM letters WHERE file=?1", *id)?; }
             let state = match extracted.text.as_ref().filter(|_| !unused) {
                 Some(text) => { tx.execute("INSERT INTO fts (rowid, body) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", (id, text))?; 1 }
                 None if extracted.failed => 3,
@@ -478,15 +499,16 @@ impl Engine {
         shot.targets.tags = names("tags")?;
         shot.targets.categories = names("categories")?;
         shot.folder_names = names("folders")?;
+        shot.targets.fields = facts::fields(&db)?;
         shot.targets.folders = shot.folder_names.keys().copied().collect();
         shot.folder_parents = db.prepare("SELECT id, parent FROM folders")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
 
         let mut manual: HashMap<i64, Manual> = HashMap::new();
-        let mut rows = db.prepare("SELECT file, category_manual, category, favorite, note, due, due_done FROM file_meta")?;
+        let mut rows = db.prepare(&format!("SELECT {META} FROM file_meta"))?;
         let mut rows = rows.query([])?;
         while let Some(r) = rows.next()? {
             manual.insert(r.get(0)?, Manual { category_manual: r.get(1)?, category: r.get(2)?, favorite: r.get(3)?, note: r.get(4)?,
-                due: r.get(5)?, due_done: r.get(6)?, ..Default::default() });
+                due: r.get(5)?, due_done: r.get(6)?, sender: r.get(7)?, day: r.get(8)?, ..Default::default() });
         }
         for (table, is_tag) in [("file_tags", true), ("file_folders", false)] {
             let mut rows = db.prepare(&format!("SELECT file, target, state FROM {table}"))?;
@@ -498,9 +520,9 @@ impl Engine {
         }
         let rules = load_rules(&db)?;
         let search = |text: &str| content_hits(&db, text);
-        let prepared: Vec<PreparedRule> = rules.iter().filter(|r| r.enabled).map(|r| PreparedRule::new(r, &search)).collect();
+        let prepared: Vec<PreparedRule> = rules.iter().filter(|r| r.enabled).map(|r| PreparedRule::new(r, &search, &shot.targets.fields)).collect();
         let now = now_ms();
-        let mut invoices = bills::load(&db)?;
+        let (mut invoices, mut letters, mut values, mut relations) = (bills::load(&db)?, facts::letters(&db)?, facts::values(&db)?, facts::relations(&db)?);
         let mut files = db.prepare(&format!("SELECT f.id, path, ext, kind, f.size, created, modified, cloud, missing, count(a.id), title, dated
             FROM files f LEFT JOIN attachments a ON a.file = f.id WHERE missing < 2 GROUP BY f.id HAVING count(a.id) > 0 OR {NOT_MAILBOX}
                 OR f.id IN (SELECT file FROM invoices WHERE coalesce(cents, number, sender) IS NOT NULL)"))?;
@@ -511,14 +533,20 @@ impl Engine {
             let subject = r.get::<_, Option<String>>(10)?.filter(|title| mailbox && !title.trim().is_empty());
             let name = subject.map_or_else(|| file_name(&path).to_string(), |title| title.split_whitespace().collect::<Vec<_>>().join(" "));
             let id: i64 = r.get(0)?;
-            let bill = invoices.remove(&id);
-            let file = File { id, fold_sender: bill.as_ref().and_then(|bill| bill.sender.as_deref()).map(fold).unwrap_or_default(), invoice: bill, fold_name: fold(&name), name, fold_dir: fold(parent_dir(&path)),
-                path, ext: r.get(2)?, kind: r.get(3)?, size: r.get(4)?, created: r.get(5)?, modified: r.get::<_, Option<i64>>(11)?.filter(|_| mailbox).map_or_else(|| r.get(6), Ok)?,
-                cloud: r.get(7)?, missing: r.get::<_, i64>(8)? != 0, attachments: r.get(9)?, mailbox };
+            let dated: Option<i64> = r.get(11)?;
+            let mut file = File { id, invoice: invoices.remove(&id), fields: values.remove(&id).unwrap_or_default(), fold_name: fold(&name), name, fold_dir: fold(parent_dir(&path)),
+                path, ext: r.get(2)?, kind: r.get(3)?, size: r.get(4)?, created: r.get(5)?, modified: dated.filter(|_| mailbox).map_or_else(|| r.get(6), Ok)?,
+                cloud: r.get(7)?, missing: r.get::<_, i64>(8)? != 0, attachments: r.get(9)?, mailbox, ..Default::default() };
+            facts::settle(&mut file, manual.get(&id), letters.remove(&id).unwrap_or_default(), dated);
             shot.by_id.insert(id, shot.items.len());
-            shot.items.push(rules::evaluate(file, manual.get(&id), &prepared, &shot.targets, now));
+            let mut item = rules::evaluate(file, manual.get(&id), &prepared, &shot.targets, now);
+            item.linked = relations.remove(&id).unwrap_or_default();
+            shot.items.push(item);
         }
         drop(files);
+        // Verknüpfungen zu Dateien, die gerade nicht sichtbar sind, ruhen.
+        let Snapshot { items, by_id, .. } = &mut shot;
+        for item in items.iter_mut() { item.linked.retain(|id| by_id.contains_key(id)); }
         filing::mark(&db, &mut shot)?;
         *self.snapshot.write().unwrap() = Arc::new(shot);
         Ok(())
@@ -633,6 +661,11 @@ impl Engine {
             "filing_history" => self.filing_history()?,
             "mail_connect" => self.mail_connect()?,
             "suggest" => self.suggest(id()?)?,
+            "similar" => self.alike(id()?)?,
+            "facets" => self.facets(),
+            "field_save" => self.field_save(arg(args, "id")?, &arg::<String>(args, "name")?, &arg::<String>(args, "kind")?)?,
+            "field_delete" => { let id = id()?; self.change(|db| exec(db, "DELETE FROM fields WHERE id=?1", id))?; Value::Null }
+            "pdf_info" => self.pdf_info(&arg::<Vec<PdfPart>>(args, "sources")?)?,
             "suggest_all" => self.suggest_all()?,
             "tax_plan" => self.tax_plan(arg(args, "year")?, arg(args, "categories")?, arg(args, "tags")?, args["invoices"].as_bool().unwrap_or(false))?,
             "scan" => { self.scan()?; Value::Null }
@@ -714,6 +747,8 @@ impl Engine {
                 Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "color": r.get::<_, String>(2)?, "count": count(&tags, id)})) })?,
             "folders": list("SELECT id, name, parent FROM folders ORDER BY name COLLATE NOCASE", &|r| { let id = r.get(0)?;
                 Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "parent": r.get::<_, Option<i64>>(2)?, "count": count(&folders, id)})) })?,
+            "fields": list("SELECT id, name, kind, (SELECT count(*) FROM file_fields WHERE target=fields.id) FROM fields ORDER BY name COLLATE NOCASE", &|r| Ok(json!({"id": r.get::<_, i64>(0)?,
+                "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "count": r.get::<_, i64>(3)?})))?,
             "rules": load_rules(&db)?.into_iter().map(|rule| { let n = count(&rules, rule.id); let mut v = json!(rule); v["count"] = json!(n); v }).collect::<Vec<_>>(),
             "searches": list("SELECT id, name, body FROM searches ORDER BY name COLLATE NOCASE", &|r| Ok(json!({"id": r.get::<_, i64>(0)?,
                 "name": r.get::<_, String>(1)?, "query": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(Value::Null)})))?,
@@ -730,7 +765,7 @@ impl Engine {
     }
 
     fn search(&self, shot: &Snapshot, query: &Query) -> Result<(Vec<usize>, Option<String>)> {
-        let terms = query::parse(&query.text);
+        let terms = query::parse_with(&query.text, &shot.targets.fields);
         let expression = query::fts_expression(&terms.words).filter(|_| terms.words.iter().all(|w| w.chars().count() > 1));
         let (mut content_hits, mut duplicates, mut source) = (HashSet::new(), HashMap::new(), None);
         {
@@ -748,7 +783,7 @@ impl Engine {
             }
         }
         let context = query::Context {
-            now: now_ms(), categories: &shot.targets.categories, tags: &shot.targets.tags, folder_names: &shot.folder_names,
+            now: now_ms(), categories: &shot.targets.categories, tags: &shot.targets.tags, folder_names: &shot.folder_names, fields: &shot.targets.fields,
             folder_tree: query.id.filter(|_| query.scope == "folder").map(|id| shot.folder_tree(id)).unwrap_or_default(),
             source, content_hits, duplicates,
         };
@@ -807,6 +842,10 @@ impl Engine {
         value["attachments"] = json!(db.prepare("SELECT idx, name, size FROM attachments WHERE file=?1 ORDER BY idx")?
             .query_map([id], |r| Ok(json!({"index": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "size": r.get::<_, i64>(2)?})))?
             .collect::<Result<Vec<_>, _>>()?);
+        value["day_from"] = json!(item.file.day_from);
+        value["sender_from"] = json!(item.file.sender_from);
+        value["linked"] = json!(item.linked.iter().filter_map(|id| shot.get(*id).ok()).map(|other| json!({"id": other.file.id, "name": other.file.name, "kind": other.file.kind,
+            "category": other.category, "day": other.file.day, "missing": other.file.missing})).collect::<Vec<_>>());
         value["misfit"] = json!(item.misfit);
         value["invoice_manual"] = json!(db.query_row("SELECT manual FROM invoices WHERE file=?1", [id], |r| r.get::<_, bool>(0)).optional()?.unwrap_or(false));
         let mail: Option<i64> = db.query_row("SELECT mail FROM links WHERE file=?1", [id], |r| r.get(0)).optional()?;
@@ -823,6 +862,13 @@ impl Engine {
         if change.ids.is_empty() { return Ok(()); }
         let label = if change.label.is_empty() { "Zuordnung".to_string() } else { change.label.clone() };
         let shot = self.shot();
+        // Ein neu eingetragener Absender hilft beim Erkennen weiterer Dokumente.
+        let learn = change.sender.as_ref().and_then(Value::as_str).is_some_and(|name| name != "auto" && !name.trim().is_empty());
+        if let Some(day) = change.day.as_ref().and_then(Value::as_str) { if chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err() { bail!("Dieses Datum gibt es nicht."); } }
+        let fields: Vec<(i64, Option<String>)> = change.fields.iter().map(|(id, value)| {
+            let field = shot.targets.fields.get(id).context("Dieses Feld gibt es nicht mehr.")?;
+            Ok((*id, value.as_deref().map(|value| facts::clean(field, value)).transpose()?.flatten()))
+        }).collect::<Result<_>>()?;
         let undo = self.change(|db| {
             let undo = remember(db, label.clone(), &change.ids)?;
             for id in &change.ids {
@@ -857,11 +903,26 @@ impl Engine {
                 if let Some(note) = &change.note { set("note", note)?; }
                 if let Some(due) = &change.due { set("due", &due.as_str())?; set("due_done", &false)?; }
                 if let Some(done) = change.due_done { set("due_done", &done)?; }
-                db.execute("DELETE FROM file_meta WHERE file=?1 AND category_manual=0 AND favorite IS NULL AND note='' AND due IS NULL", [id])?;
+                match &change.sender {
+                    Some(name) if name == "auto" => set("sender", &None::<String>)?,
+                    Some(name) => set("sender", &name.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "))?,
+                    None => {}
+                }
+                if let Some(day) = &change.day { set("day", &day.as_str())?; }
+                for (field, value) in &fields {
+                    match value {
+                        Some(value) => db.execute("INSERT INTO file_fields VALUES (?1,?2,?3) ON CONFLICT DO UPDATE SET value=?3", (id, field, value))?,
+                        None => db.execute("DELETE FROM file_fields WHERE file=?1 AND target=?2", (id, field))?,
+                    };
+                }
+                for (others, on) in [(&change.link, true), (&change.unlink, false)] { for other in others { facts::relate(db, *id, *other, on)?; } }
+                db.execute("DELETE FROM file_meta WHERE file=?1 AND category_manual=0 AND favorite IS NULL AND note='' AND due IS NULL AND sender IS NULL AND day IS NULL", [id])?;
             }
+            if learn { bills::review(db)?; }
             store::log(db, &format!("{label}: {}", if change.ids.len() == 1 { shot.get(change.ids[0])?.file.name.clone() } else { format!("{} Dateien", change.ids.len()) }))?;
             Ok(undo)
         })?;
+        if learn { self.wake_indexer(); }
         let mut stack = self.undo.lock().unwrap();
         stack.push(undo);
         if stack.len() > 50 { stack.remove(0); }
@@ -872,12 +933,13 @@ impl Engine {
         let Some(undo) = self.undo.lock().unwrap().pop() else { return Ok(Value::Null) };
         self.change(|db| {
             for id in &undo.files {
-                for table in ["file_meta", "file_tags", "file_folders"] { exec(db, &format!("DELETE FROM {table} WHERE file=?1"), *id)?; }
+                for table in ["file_meta", "file_tags", "file_folders", "file_fields"] { exec(db, &format!("DELETE FROM {table} WHERE file=?1"), *id)?; }
+                exec(db, "DELETE FROM relations WHERE a=?1 OR b=?1", *id)?;
             }
             // OR IGNORE: Tag, Ordner oder Datei können inzwischen gelöscht sein.
             for m in &undo.meta {
-                db.execute("INSERT INTO file_meta SELECT ?1,?2,(SELECT id FROM categories WHERE id=?3),?4,?5,?6,?7 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
-                    params![m.0, m.1, m.2, m.3, m.4, m.5, m.6])?;
+                db.execute(&format!("INSERT INTO file_meta ({META}) SELECT ?1,?2,(SELECT id FROM categories WHERE id=?3),?4,?5,?6,?7,?8,?9 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)"),
+                    params![m.0, m.1, m.2, m.3, m.4, m.5, m.6, m.7, m.8])?;
             }
             for (table, parent, list) in [("file_tags", "tags", &undo.tags), ("file_folders", "folders", &undo.folders)] {
                 for (file, target, state) in list {
@@ -885,6 +947,10 @@ impl Engine {
                         (file, target, state))?;
                 }
             }
+            for (file, field, value) in &undo.fields {
+                db.execute("INSERT INTO file_fields SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1) AND EXISTS (SELECT 1 FROM fields WHERE id=?2)", (file, field, value))?;
+            }
+            for (a, b) in &undo.relations { facts::relate(db, *a, *b, true)?; }
             store::log(db, &format!("Rückgängig: {}", undo.label))
         })?;
         Ok(json!(undo.label))
@@ -922,7 +988,7 @@ impl Engine {
         let shot = self.shot();
         let db = self.db.lock().unwrap();
         let search = |text: &str| content_hits(&db, text);
-        let prepared = PreparedRule::new(&rule, &search);
+        let prepared = PreparedRule::new(&rule, &search, &shot.targets.fields);
         let now = now_ms();
         let hits: Vec<&Item> = shot.items.iter().filter(|i| prepared.matches(&i.file, now)).collect();
         Ok(json!({"total": hits.len(), "rows": hits.iter().take(100).map(|i| summary(i)).collect::<Vec<_>>()}))
@@ -1056,7 +1122,9 @@ impl Engine {
                     db.execute(&format!("DELETE FROM {table} WHERE file NOT IN (SELECT id FROM files) OR target NOT IN (SELECT id FROM {parent})"), [])?;
                 }
                 db.execute("DELETE FROM file_meta WHERE file NOT IN (SELECT id FROM files)", [])?;
-                for table in ["attachments", "invoices", "links", "refused"] { db.execute(&format!("DELETE FROM {table} WHERE file NOT IN (SELECT id FROM files)"), [])?; }
+                for table in ["attachments", "invoices", "links", "refused", "letters", "file_fields"] { db.execute(&format!("DELETE FROM {table} WHERE file NOT IN (SELECT id FROM files)"), [])?; }
+                db.execute("DELETE FROM file_fields WHERE target NOT IN (SELECT id FROM fields)", [])?;
+                db.execute("DELETE FROM relations WHERE a NOT IN (SELECT id FROM files) OR b NOT IN (SELECT id FROM files)", [])?;
                 db.execute("UPDATE file_meta SET category=NULL, category_manual=0 WHERE category NOT IN (SELECT id FROM categories)", [])?;
                 db.execute("UPDATE folders SET parent=NULL WHERE parent NOT IN (SELECT id FROM folders)", [])?;
                 Ok(())
@@ -1090,13 +1158,24 @@ impl Engine {
         let quote = tax::cell;
         let day = tax::day;
         let ids = self.last.lock().unwrap().ids.clone();
-        let mut out = String::from("\u{feff}Name;Speicherort;Kategorie;Tags;Ordner;Größe in Byte;Geändert;Frist;Notiz;Absender;Rechnungsnummer;Rechnungsdatum;Betrag;Währung\r\n");
+        let mut out = String::from("\u{feff}Name;Speicherort;Kategorie;Tags;Ordner;Größe in Byte;Geändert;Frist;Notiz;Absender;Dokumentdatum;Rechnungsnummer;Rechnungsdatum;Betrag;Währung");
+        let mut fields: Vec<(&i64, &rules::Field)> = shot.targets.fields.iter().collect();
+        fields.sort_by_key(|(_, field)| fold(&field.name));
+        for (_, field) in &fields { out.push(';'); out.push_str(&quote(&field.name)); }
+        out.push_str("\r\n");
         for item in ids.iter().filter_map(|id| shot.get(*id).ok()) {
             let join = |ids: &std::collections::BTreeSet<i64>, names: &HashMap<i64, String>| ids.iter().filter_map(|id| names.get(id)).cloned().collect::<Vec<_>>().join(", ");
             let cells = [quote(&item.file.name), quote(parent_dir(&item.file.path)),
                 quote(item.category.and_then(|id| shot.targets.categories.get(&id)).map_or("", String::as_str)),
                 quote(&join(&item.tags, &shot.targets.tags)), quote(&join(&item.folders, &shot.folder_names)),
-                item.file.size.to_string(), day(item.file.modified), quote(item.due.as_deref().unwrap_or("")), quote(&item.note)].into_iter().chain(bills::cells(item.file.invoice.as_ref())).collect::<Vec<_>>();
+                item.file.size.to_string(), day(item.file.modified), quote(item.due.as_deref().unwrap_or("")), quote(&item.note),
+                quote(item.file.sender.as_deref().unwrap_or("")), bills::german(&item.file.day)].into_iter().chain(bills::cells(item.file.invoice.as_ref()).into_iter().skip(1))
+                .chain(fields.iter().map(|(id, field)| match (item.file.fields.get(id), field.kind.as_str()) {
+                    (None, _) => String::new(),
+                    (Some(day), "date") => bills::german(day),
+                    (Some(value), "number" | "money") => value.replace('.', ","),
+                    (Some(value), _) => quote(value),
+                })).collect::<Vec<_>>();
             out.push_str(&cells.join(";"));
             out.push_str("\r\n");
         }
@@ -1128,7 +1207,7 @@ fn summary(item: &Item) -> Value {
     json!({"id": item.file.id, "name": item.file.name, "dir": parent_dir(&item.file.path), "path": item.file.path, "mailbox": item.file.mailbox, "ext": item.file.ext, "kind": item.file.kind,
         "size": item.file.size, "modified": item.file.modified, "category": item.category, "tags": item.tags, "folders": item.folders,
         "favorite": item.favorite, "due": item.due, "due_done": item.due_done, "missing": item.file.missing, "cloud": item.file.cloud,
-        "invoice": item.file.invoice, "propose": item.propose, "has_note": !item.note.is_empty(), "attachment_count": item.file.attachments})
+        "invoice": item.file.invoice, "sender": item.file.sender, "day": item.file.day, "fields": item.file.fields, "links": item.linked.len(), "propose": item.propose, "has_note": !item.note.is_empty(), "attachment_count": item.file.attachments})
 }
 
 /// Bildchen aus Signaturen und Prüfdaten, die niemand als Anhang sucht
@@ -1161,13 +1240,15 @@ fn content_hits(db: &Connection, text: &str) -> HashSet<i64> {
 }
 
 fn remember(db: &Connection, label: String, ids: &[i64]) -> Result<Undo> {
-    let mut undo = Undo { label, files: ids.to_vec(), meta: vec![], tags: vec![], folders: vec![] };
+    let mut undo = Undo { label, files: ids.to_vec(), meta: vec![], tags: vec![], folders: vec![], fields: vec![], relations: vec![] };
     for id in ids {
-        if let Some(meta) = db.prepare_cached("SELECT file, category_manual, category, favorite, note, due, due_done FROM file_meta WHERE file=?1")?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional()? { undo.meta.push(meta); }
+        if let Some(meta) = db.prepare_cached(&format!("SELECT {META} FROM file_meta WHERE file=?1"))?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))).optional()? { undo.meta.push(meta); }
         for (table, list) in [("file_tags", &mut undo.tags), ("file_folders", &mut undo.folders)] {
             for row in db.prepare_cached(&format!("SELECT file, target, state FROM {table} WHERE file=?1"))?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? { list.push(row?); }
         }
+        for row in db.prepare_cached("SELECT file, target, value FROM file_fields WHERE file=?1")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? { undo.fields.push(row?); }
+        for row in db.prepare_cached("SELECT a, b FROM relations WHERE a=?1 OR b=?1")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))? { undo.relations.push(row?); }
     }
     Ok(undo)
 }

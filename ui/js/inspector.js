@@ -4,6 +4,7 @@ import * as act from './actions.js';
 import { currentFile, openTab } from './editor.js';
 import { suggestionsFor } from './suggest.js';
 import { invoiceBlock } from './invoice.js';
+import { documentBlock, fieldsBlock, linksBlock, similarFor } from './facts.js';
 import { fileAttachment, fileAway } from './filing.js';
 
 let turn = 0, shown = null, pending = null;
@@ -21,11 +22,13 @@ export async function drawInspector() {
   try { item = await window.__TAURI__.core.invoke('api', { command: 'item', args: { id } }); } catch { shown = null; return root.replaceChildren(); }
   if (mine !== turn) return;
   // Während des Tippens nicht unter den Fingern austauschen.
-  if (id === shown && root.contains(document.activeElement) && (document.activeElement.tagName === 'TEXTAREA' || document.activeElement.closest('.bill'))) return;
+  if (id === shown && root.contains(document.activeElement) && (document.activeElement.tagName === 'TEXTAREA' || document.activeElement.closest('.bill, .facts input'))) return;
   shown = id;
   // Kommt nach, damit die Eigenschaften nie auf das Vergleichen warten.
   const hints = h('div');
   suggestionsFor(id).then((node) => { if (mine === turn && node) hints.replaceWith(node); });
+  const similar = h('div');
+  similarFor(id).then((node) => { if (mine === turn) { if (node) similar.replaceWith(node); else similar.remove(); } });
   const ids = [id], category = byId('categories', item.category);
   const chip = (entry, byRule, lead, remove) => h('span.chip' + (byRule ? '.rule' : ''), { title: byRule ? 'Von einer Regel vergeben' : '', style: color(entry.color) }, lead, entry.name, h('button.x', { ariaLabel: `${entry.name} entfernen`, onclick: remove }, icon('close')));
   const note = h('textarea', { value: item.note, placeholder: 'Notiz hinzufügen', ariaLabel: 'Notiz', oninput: () => { pending = { id, note: note.value }; }, onblur: flush });
@@ -36,6 +39,7 @@ export async function drawInspector() {
       item.missing ? h('p.note', 'Diese Datei fehlt an ihrem Speicherort. Deine Angaben sind noch gespeichert.') : null, item.cloud ? h('p.note', 'Liegt nur in iCloud. Beim Öffnen lädt macOS sie herunter.') : null),
     item.misfit ? h('div.prop', h('p.note', { style: { margin: '0 0 6px' } }, `Liegt in der Ablage unter „${item.misfit}“. Das passt nicht mehr zur Kategorie.`), h('button.btn.slim', { onclick: () => fileAway([item]) }, 'Umlagern …')) : null,
     item.propose ? h('div.prop', h('p.note', { style: { margin: '0 0 6px' } }, 'Eine Regel schlägt vor, das in die zentrale Ablage zu legen.'), h('div.btnrow', h('button.btn.slim', { onclick: () => fileAway([item]) }, 'Prüfen und ablegen …'), h('button.btn.slim', { onclick: () => api('filing_refuse', { ids, on: true }) }, 'Nein'))) : null,
+    documentBlock(item),
     hints,
     h('div.prop', h('h3', 'Kategorie'), h('button.pickline', { onclick: () => act.pickCategory([item]) }, h('i.rider', { style: color(category?.color) }), h('span.grow.cut' + (category ? '' : '.soft'), category?.name || 'Keine'), icon('chevron-down')),
       item.category_by_rule ? h('p.note', 'Von einer Regel gesetzt') : item.category_manual ? h('p.note', h('button.linkish', { onclick: () => act.assign(ids, { category: 'auto' }, 'Kategorie nach Regeln') }, 'Wieder Regeln entscheiden lassen')) : null),
@@ -44,6 +48,9 @@ export async function drawInspector() {
     h('div.prop', h('h3', 'Frist', item.due ? tool('close', 'Frist entfernen', () => act.assign(ids, { due: null }, 'Frist entfernt')) : null),
       item.due ? [h('button.pickline', { style: { padding: '0 8px' }, onclick: () => act.pickDue([item]) }, icon('calendar'), item.due.split('-').reverse().join('.')), h('label.note', { style: { display: 'flex', gap: '6px' } }, h('input', { type: 'checkbox', checked: item.due_done, onchange: (e) => act.assign(ids, { due_done: e.target.checked }, 'Frist erledigt') }), item.due_done ? 'Erledigt' : `Erledigt (${dueText(item.due)})`)] : h('button.linkish', { onclick: () => act.pickDue([item]) }, 'Frist setzen')),
     invoiceBlock(item),
+    fieldsBlock(item),
+    linksBlock(item),
+    similar,
     h('div.prop', h('h3', 'Notiz'), note),
     item.attachments.length ? h('div.prop', h('h3', 'Anhänge'), item.attachments.map((a) => h('div.attline', h('button.node.grow', { style: { 'padding-left': 0 }, onclick: () => openTab({ type: 'attachment', id, index: a.index, title: a.name, kind: a.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'other' }) }, icon('attach'), h('span.cut', a.name), h('span.count', size(a.size))), S.data.archive && tool('archive', 'In die Ablage kopieren …', () => fileAttachment(id, a.index))))) : null,
     item.from_mail ? h('div.prop', h('h3', 'Aus E-Mail'), h('button.node', { style: { 'padding-left': 0 }, onclick: () => openTab({ type: 'file', id: item.from_mail.id, title: item.from_mail.name, kind: 'mail' }) }, icon('mail'), h('span.cut', item.from_mail.name))) : null,

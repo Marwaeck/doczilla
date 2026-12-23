@@ -15,7 +15,7 @@ export const url = (path) => `doc://localhost/${path}`;
 
 export const S = {
   data: null, // Kategorien, Tags, Ordner, Regeln ... aus dem Kern
-  query: { scope: 'all', id: null, text: '', kinds: [], categories: [], tags: [], days: null, sort: 'modified', desc: true },
+  query: { scope: 'all', id: null, text: '', kinds: [], categories: [], tags: [], days: null, senders: [], day_from: null, day_to: null, sort: 'modified', desc: true },
   selection: new Set(),
   current: null, // Datei, deren Eigenschaften gezeigt werden
   progress: null,

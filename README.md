@@ -16,6 +16,8 @@ Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs
 
 Rechnungsdaten liest `core/src/invoice.rs` aus dem erfassten Text, `core/src/engine/bills.rs` speichert sie und berechnet die Erinnerungen, `core/src/overview.rs` schreibt das PDF. Mitteilungen plant `app/src/remind.rs`, bei `--data` nur mit gesetzter Variable `DOCZILLA_MITTEILUNGEN`.
 
+Absender und Datum aller übrigen Dokumente liest `core/src/letter.rs`. Eigene Angaben stehen in `file_meta` und gehen vor, die Rangfolge steht in `core/src/engine/facts.rs`, ebenso eigene Felder und Verknüpfungen. PDF-Seiten stellt `core/src/pages.rs` neu zusammen, geschrieben wird nur in Dateien, die es noch nicht gibt. Beim Zusammenstellen entfallen Lesezeichen und eingebettete Anhänge, beim reinen Drehen bleiben sie.
+
 ## Updates
 
 `scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/updates` ab (änderbar über `DOCZILLA_UPDATES`). `scripts/veroeffentlichen.sh` stellt dieselben zwei Dateien als Release auf GitHub bereit. Die App sucht in beiden Quellen nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`).

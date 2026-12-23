@@ -29,11 +29,14 @@ struct Hint {
     like: Vec<String>,
 }
 
+/// Name ohne Endung, sie sagt nichts über den Inhalt.
+fn stem(file: &File) -> &str { file.fold_name.strip_suffix(&file.ext).and_then(|name| name.strip_suffix('.')).unwrap_or(&file.fold_name) }
+
 fn words(item: &Item, text: &str) -> HashMap<String, f32> {
     let mut found: HashMap<String, f32> = HashMap::new();
     let dir = file_name(&item.file.fold_dir);
     // Der Ordner eines Postfachs sagt nichts über den Inhalt.
-    for (source, weight) in [(item.file.fold_name.as_str(), 2.5), (if item.file.mailbox { "" } else { dir }, 1.5), (&fold(text), 1.0)] {
+    for (source, weight) in [(stem(&item.file), 2.5), (if item.file.mailbox { "" } else { dir }, 1.5), (&fold(text), 1.0)] {
         for word in source.split(|c: char| !c.is_alphanumeric()) {
             let length = word.chars().count();
             if !(3..=30).contains(&length) || word.chars().any(|c| c.is_ascii_digit()) || FILLER.contains(&word) { continue; }
@@ -142,5 +145,63 @@ impl Engine {
             list.push(row);
         }
         Ok(json!({"files": list, "more": false, "learned": model.docs.len()}))
+    }
+}
+
+/// So viele kennzeichnende Wörter suchen nach ähnlichen Dokumenten.
+const PROBES: usize = 24;
+const ALIKE: usize = 6;
+
+impl Engine {
+    /// Die ähnlichsten Dokumente aus dem ganzen Bestand. Der Suchindex liefert Kandidaten, verglichen wird nach Name, Ordner und Text.
+    pub(super) fn alike(&self, id: i64) -> Result<Value> {
+        let (db, shot) = (self.connection()?, self.shot());
+        let item = shot.get(id)?;
+        db.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS temp.vocabulary USING fts5vocab('main', 'fts', 'row')")?;
+        let total = db.query_row("SELECT count(*) FROM fts", [], |r| r.get::<_, i64>(0))? as f32;
+        let mut spread = db.prepare("SELECT doc FROM temp.vocabulary WHERE term=?1")?;
+        let mut known: HashMap<String, f32> = HashMap::new();
+        // Wörter in Namen und Ordnern stehen nicht im Suchindex, ihre Häufigkeit zählt getrennt.
+        let mut named: HashMap<&str, i64> = HashMap::new();
+        for other in &shot.items {
+            let dir = if other.file.mailbox { "" } else { file_name(&other.file.fold_dir) };
+            let parts: HashSet<&str> = [stem(&other.file), dir].into_iter().flat_map(|part| part.split(|c: char| !c.is_alphanumeric())).collect();
+            for part in parts { *named.entry(part).or_default() += 1; }
+        }
+        let total = total.max(shot.items.len() as f32);
+        // Seltene Wörter unterscheiden besser.
+        let mut rare = |word: &str| -> Result<f32> {
+            if let Some(weight) = known.get(word) { return Ok(*weight); }
+            let docs = spread.query_row([word], |r| r.get::<_, i64>(0)).optional()?.unwrap_or(0).max(named.get(word).copied().unwrap_or(0));
+            let weight = (1.0 + total / docs.max(1) as f32).ln();
+            known.insert(word.to_string(), weight);
+            Ok(weight)
+        };
+        let mut weigh = |item: &Item| -> Result<HashMap<String, f32>> {
+            let mut found = words(item, &body(&db, item.file.id)?);
+            for (word, weight) in found.iter_mut() { *weight *= rare(word)?; }
+            let length = found.values().map(|weight| weight * weight).sum::<f32>().sqrt().max(f32::EPSILON);
+            for weight in found.values_mut() { *weight /= length; }
+            Ok(found)
+        };
+        let own = weigh(item)?;
+        let mut probes: Vec<(&String, &f32)> = own.iter().collect();
+        probes.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        probes.truncate(PROBES);
+        if probes.is_empty() { return Ok(json!([])); }
+        let expression = probes.iter().map(|(word, _)| format!("\"{word}\"")).collect::<Vec<_>>().join(" OR ");
+        let mut candidates: Vec<i64> = db.prepare("SELECT rowid FROM fts WHERE fts MATCH ?1 ORDER BY rank LIMIT 80")?.query_map([expression], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        // Dateien ohne Text, zum Beispiel Fotos, zeigen sich nur über ihren Namen.
+        let own_name: Vec<&str> = probes.iter().map(|(word, _)| word.as_str()).filter(|word| stem(&item.file).contains(word)).collect();
+        candidates.extend(shot.items.iter().filter(|other| own_name.iter().any(|word| other.file.fold_name.contains(word))).map(|other| other.file.id).take(80));
+        let mut seen = HashSet::from([id]);
+        let mut best = Vec::new();
+        for other in candidates.into_iter().filter(|id| seen.insert(*id)).filter_map(|id| shot.get(id).ok()) {
+            let score: f32 = weigh(other)?.iter().filter_map(|(word, weight)| Some(weight * own.get(word)?)).sum();
+            if score >= 0.15 && !item.linked.contains(&other.file.id) { best.push((score, other)); }
+        }
+        best.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.file.path.cmp(&b.1.file.path)));
+        best.truncate(ALIKE);
+        Ok(json!(best.iter().map(|(score, item)| { let mut row = summary(item); row["score"] = json!(score); row }).collect::<Vec<_>>()))
     }
 }

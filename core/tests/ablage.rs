@@ -194,10 +194,11 @@ fn projekte_werden_nur_kopiert_und_eingaben_geprueft() {
 fn alte_datenbank_wird_erweitert() {
     let lab = lab();
     let path = lab.base.join("Daten/doczilla.sqlite");
+    let facts = "DROP TABLE relations; DROP TABLE file_fields; DROP TABLE fields; DROP TABLE letters; ALTER TABLE file_meta DROP COLUMN sender; ALTER TABLE file_meta DROP COLUMN day;";
     let bills = "DROP INDEX files_billed; ALTER TABLE files DROP COLUMN billed; DROP TABLE invoices; DROP TABLE links; DROP TABLE refused;";
     let moves = "ALTER TABLE moves DROP COLUMN part; ALTER TABLE moves DROP COLUMN across; ALTER TABLE moves DROP COLUMN alias;";
     let older = "ALTER TABLE files DROP COLUMN title; ALTER TABLE files DROP COLUMN dated;";
-    for back in [format!("{bills} {older} DROP TABLE moves; PRAGMA user_version = 1;"), format!("{bills} {moves} {older} PRAGMA user_version = 2;"), format!("{bills} {moves} PRAGMA user_version = 3;")] {
+    for back in [format!("{facts} {bills} {older} DROP TABLE moves; PRAGMA user_version = 1;"), format!("{facts} {bills} {moves} {older} PRAGMA user_version = 2;"), format!("{facts} {bills} {moves} PRAGMA user_version = 3;"), format!("{facts} PRAGMA user_version = 4;")] {
         rusqlite::Connection::open(&path).unwrap().execute_batch(&back).unwrap();
         let engine = start(&lab.base);
         assert_eq!(engine.call("filing_history", &json!({})).unwrap(), json!([]));

@@ -65,7 +65,7 @@ pub fn run(db: &Connection, deep: bool, progress: &dyn Fn(usize, usize)) -> Resu
     let ids = |table: &str| -> Result<HashSet<i64>> {
         Ok(db.prepare(&format!("SELECT id FROM {table}"))?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
     };
-    let (tags, categories, folder_ids) = (ids("tags")?, ids("categories")?, ids("folders")?);
+    let (tags, categories, folder_ids, fields) = (ids("tags")?, ids("categories")?, ids("folders")?, ids("fields")?);
     let rules: Vec<(i64, String)> = db.prepare("SELECT id, body FROM rules")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
     for (id, body) in rules {
@@ -83,6 +83,11 @@ pub fn run(db: &Connection, deep: bool, progress: &dyn Fn(usize, usize)) -> Resu
         if rule.actions.is_empty() { add("warning", format!("Regel „{name}“ hat keine Aktion"), "Sie bewirkt nichts."); }
         for c in &rule.conditions {
             let numeric = ["size", "modified", "created"].contains(&c.field.as_str());
+            if c.field.strip_prefix("field:").is_some_and(|id| id.parse().is_ok_and(|id| !fields.contains(&id))) {
+                add("warning", format!("Regel „{name}“ prüft ein gelöschtes Feld"), "Diese Bedingung trifft nie zu. Wähle ein anderes Feld.");
+                break;
+            }
+            if ["set", "unset", "past"].contains(&c.op.as_str()) { continue; }
             if c.value.trim().is_empty() || (numeric && c.value.trim().replace(',', ".").parse::<f64>().is_err()) {
                 add("warning", format!("Regel „{name}“ hat eine unvollständige Bedingung"), "Eine Bedingung ohne gültigen Wert trifft nie zu.");
                 break;

@@ -10,6 +10,8 @@ import { checkUpdate, installUpdate, watchUpdates } from './update.js';
 import { connectMail } from './mailbox.js';
 import { reviewSuggestions } from './suggest.js';
 import { taxExport } from './tax.js';
+import { editField, linkAll } from './facts.js';
+import { startPages } from './pages.js';
 import { fileAway, setupArchive, showHistory } from './filing.js';
 
 const mac = /Mac/.test(navigator.platform);
@@ -28,6 +30,7 @@ const COMMANDS = {
   file_away: ['Auswahl in die Ablage legen …', 'archive', async () => (S.data.archive || await setupArchive()) && (S.selection.size ? fileAway(await list.fullRows()) : toast('Wähle zuerst Dateien in der Liste aus.'))],
   moves: ['Verlauf der verschobenen Dateien', 'history', showHistory],
   suggestions: ['Vorschläge für Kategorie und Tags durchsehen', 'lightbulb', reviewSuggestions], tax: ['Steuerjahr auswerten: Übersicht als PDF oder Belege als ZIP …', 'file-pdf', taxExport], invoices: ['Rechnungen zeigen', 'credit-card', () => act.setScope('invoices', null, { sort: 'billed', desc: true })], connect_mail: ['Apple Mail verbinden …', 'mail', connectMail],
+  pdf_pages: ['PDF-Seiten ordnen, drehen, trennen oder zusammenfügen …', 'files', async () => startPages(S.selection.size ? await list.fullRows() : [])], link: ['Ausgewählte Dokumente verknüpfen', 'link', async () => linkAll(await list.fullRows())], new_field: ['Neues Feld', 'symbol-field', () => editField()],
   update: ['Nach Updates suchen', 'cloud-download', () => checkUpdate()],
   save_search: ['Suche speichern', 'save', act.saveSearch], undo: ['Letzte Zuordnung rückgängig machen', 'discard', act.undo, '⌘Z'], settings: ['Einstellungen', 'settings-gear', () => openTab({ type: 'settings' }), '⌘,'],
   sidebar: ['Seitenleiste ein- oder ausblenden', 'layout-sidebar-left', toggle('sidebar'), '⌘B'], inspector: ['Eigenschaften ein- oder ausblenden', 'layout-sidebar-right', toggle('inspector'), '⌘I'], panel: ['Unteren Bereich ein- oder ausblenden', 'layout-panel', toggle('panel'), '⌘J'],
@@ -70,7 +73,7 @@ search.onkeydown = (e) => {
   if (e.key === 'Escape') { search.value = ''; S.query.text = ''; fire('query'); list.focusList(); }
   if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.focusList(); }
 };
-search.title = 'Beispiele: miete 2026   "zweite mahnung"   -entwurf   tag:steuer   art:pdf   endung:docx   ordner:finanzen   absender:stadtwerke   betrag:>100';
+search.title = 'Beispiele: miete 2026   "zweite mahnung"   -entwurf   tag:steuer   art:pdf   endung:docx   ordner:finanzen   absender:stadtwerke   jahr:2025   betrag:>100';
 
 // Aufteilung --------------------------------------------------------------------------------------
 function applyLayout() {

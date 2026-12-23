@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE sources (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
@@ -73,16 +73,36 @@ CREATE TABLE links (file INTEGER PRIMARY KEY REFERENCES files ON DELETE CASCADE,
 CREATE TABLE refused (file INTEGER PRIMARY KEY REFERENCES files ON DELETE CASCADE);
 ";
 
+/// Absender, Datum, eigene Felder und Verknüpfungen für alle Dokumente
+const FACTS: &str = "
+-- Automatisch gelesen. Was der Nutzer einträgt, steht in file_meta und geht vor.
+CREATE TABLE letters (file INTEGER PRIMARY KEY REFERENCES files ON DELETE CASCADE, sender TEXT, day TEXT);
+-- NULL: automatisch, leerer Text: ausdrücklich kein Absender
+ALTER TABLE file_meta ADD COLUMN sender TEXT;
+ALTER TABLE file_meta ADD COLUMN day TEXT;
+-- kind: text, number, money, date
+CREATE TABLE fields (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL);
+CREATE TABLE file_fields (file INTEGER NOT NULL REFERENCES files ON DELETE CASCADE,
+  target INTEGER NOT NULL REFERENCES fields ON DELETE CASCADE, value TEXT NOT NULL, PRIMARY KEY (file, target)) WITHOUT ROWID;
+-- Verknüpfte Dokumente, jedes Paar einmal
+CREATE TABLE relations (a INTEGER NOT NULL REFERENCES files ON DELETE CASCADE, b INTEGER NOT NULL REFERENCES files ON DELETE CASCADE,
+  PRIMARY KEY (a, b), CHECK (a < b)) WITHOUT ROWID;
+CREATE INDEX relations_b ON relations(b);
+-- Texte, die schon erfasst sind, noch einmal durchsehen
+UPDATE files SET billed = 0 WHERE indexed IN (1, 4);
+";
+
 pub fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open(path).with_context(|| format!("Datenbank {} lässt sich nicht öffnen", path.display()))?;
     db.busy_timeout(std::time::Duration::from_secs(20))?;
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {
-        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} {MAILS} {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
-        1 => db.execute_batch(&format!("BEGIN; {MOVES} {MAILS} {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
-        2 => db.execute_batch(&format!("BEGIN; {MAILS} {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
-        3 => db.execute_batch(&format!("BEGIN; {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} {MAILS} {BILLS} {FACTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        1 => db.execute_batch(&format!("BEGIN; {MOVES} {MAILS} {BILLS} {FACTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        2 => db.execute_batch(&format!("BEGIN; {MAILS} {BILLS} {FACTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        3 => db.execute_batch(&format!("BEGIN; {BILLS} {FACTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        4 => db.execute_batch(&format!("BEGIN; {FACTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
         SCHEMA_VERSION => {}
         newer => bail!("Die Datenbank stammt aus einer neueren DocZilla-Version ({newer})."),
     }

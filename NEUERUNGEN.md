@@ -1,5 +1,12 @@
 # Neuerungen
 
+## 0.5.0
+- Absender und Dokumentdatum für alle Dokumente, erkannt aus Text, E-Mail oder Dateiname und von Hand änderbar. Neue Filter „Absender“ und „Jahr“, Suche mit `absender:krankenkasse jahr:2025`
+- Eigene Felder wie Vertragsnummer oder Garantie bis, auch in Suche, Sortierung, Regeln und CSV-Export
+- Dokumente miteinander verknüpfen, zum Beispiel Vertrag, Rechnung und Kündigung
+- Ähnliche Dokumente in den Eigenschaften
+- PDF-Seiten ordnen, drehen, trennen und zusammenfügen. Es entsteht immer eine neue Datei, Originale bleiben unverändert
+
 ## 0.4.0
 - Rechnungsdaten: Absender, Datum, Nummer und Betrag werden aus Dateien und allen E-Mails in Apple Mail gelesen, auch wenn die Rechnung nur im Text der E-Mail steht. Alles bleibt auf diesem Mac und lässt sich von Hand berichtigen
 - Neuer Bereich „Rechnungen“ mit Summe, Suche nach `absender:` und `betrag:>100`, Regeln nach Absender und Betrag

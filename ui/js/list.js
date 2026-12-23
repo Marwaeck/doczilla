@@ -3,6 +3,8 @@ import { api, byId, categoryColor, fire, layout, on, S, saveLayout, shell, url }
 import * as act from './actions.js';
 import { openTab } from './editor.js';
 import { fileAway } from './filing.js';
+import { filterDay, filterSender, linkAll, pickSender, rangeText, showValue } from './facts.js';
+import { startPages } from './pages.js';
 import { fill } from './glimpse.js';
 import { reviewSuggestions } from './suggest.js';
 import { taxExport } from './tax.js';
@@ -54,10 +56,18 @@ async function need(from, to) {
 
 const bills = () => S.query.scope === 'invoices';
 const BILL_COLS = [['name', 'Name', ''], ['sender', 'Absender', 'c-cat'], ['category', 'Kategorie', 'c-tags'], ['amount', 'Betrag', 'c-date.sum'], ['billed', 'Datum', 'c-size']];
-const COLS = [['name', 'Name', ''], ['category', 'Kategorie', 'c-cat'], [null, 'Tags', 'c-tags'], ['modified', 'Geändert', 'c-date'], ['size', 'Größe', 'c-size']];
+/** Die Datumsspalte zeigt, wonach gerade sortiert oder gefiltert wird. */
+function dated() {
+  const q = S.query, field = q.sort.startsWith('field:') && byId('fields', Number(q.sort.slice(6)));
+  if (field) return { key: q.sort, text: field.name, show: (r) => (field.id in r.fields ? showValue(field, r.fields[field.id]) : '') };
+  if (q.scope === 'due') return { key: 'due', text: 'Frist', show: (r) => isoDay(r.due) };
+  if (q.sort === 'day' || q.day_from || q.day_to) return { key: 'day', text: 'Datum', show: (r) => isoDay(r.day) };
+  return { key: 'modified', text: 'Geändert', show: (r) => day(r.modified) };
+}
+const cols = () => { const d = dated(); return [['name', 'Name', ''], ['sender', 'Absender', 'c-from'], ['category', 'Kategorie', 'c-cat'], [null, 'Tags', 'c-tags'], [d.key, d.text, 'c-date'], ['size', 'Größe', 'c-size']]; };
 
 export function drawHead() {
-  const q = S.query, active = q.kinds.length || q.categories.length || q.tags.length || q.days;
+  const q = S.query, active = q.kinds.length || q.categories.length || q.tags.length || q.days || q.senders.length || q.day_from || q.day_to;
   const filter = (text, isOn, run, clear) => h('button.filter' + (isOn ? '.on' : ''), { onclick: run }, text, isOn ? h('span', { title: 'Filter entfernen', onclick: (e) => { e.stopPropagation(); clear(); act.setScope(q.scope, q.id); } }, icon('close')) : icon('chevron-down'));
   const toggle = (list, value) => { const at = q[list].indexOf(value); if (at < 0) q[list].push(value); else q[list].splice(at, 1); act.setScope(q.scope, q.id); };
   const pick = (placeholder, list, items) => quickPick({ placeholder, multi: true, items: items.map((i) => ({ ...i, on: q[list].includes(i.value), run: () => toggle(list, i.value) })) });
@@ -67,15 +77,17 @@ export function drawHead() {
     bills() && total ? h('button.btn.slim', { onclick: taxExport }, 'Steuerjahr auswerten …') : null,
     q.scope === 'filing' && total ? h('button.btn.slim', { onclick: async () => fileAway((await api('lookup', { query: q, limit: 200 }))) }, 'Alle ablegen …') : null,
     q.scope === 'duplicates' ? null : tool(q.desc ? 'arrow-down' : 'arrow-up', 'Reihenfolge umkehren', () => { q.desc = !q.desc; fire('query'); }),
-    tool('list-ordered', 'Sortieren nach …', (e) => menu(e, [['name', 'Name'], ['modified', 'Geändert'], ['created', 'Erstellt'], ['size', 'Größe'], ['kind', 'Art'], ['category', 'Kategorie'], ['path', 'Speicherort'], ['due', 'Frist'], ['sender', 'Absender der Rechnung'], ['billed', 'Rechnungsdatum'], ['amount', 'Rechnungsbetrag']].map(([key, text]) => ({ icon: q.sort === key ? 'check' : 'blank', text, run: () => { q.sort = key; fire('query'); } })))),
+    tool('list-ordered', 'Sortieren nach …', (e) => menu(e, [['name', 'Name'], ['modified', 'Geändert'], ['created', 'Erstellt'], ['size', 'Größe'], ['kind', 'Art'], ['category', 'Kategorie'], ['path', 'Speicherort'], ['due', 'Frist'], ['day', 'Dokumentdatum'], ['sender', 'Absender'], ['billed', 'Rechnungsdatum'], ['amount', 'Rechnungsbetrag'], ...S.data.fields.map((f) => [`field:${f.id}`, f.name])].map(([key, text]) => ({ icon: q.sort === key ? 'check' : 'blank', text, run: () => { q.sort = key; fire('query'); } })))),
     tool(layout.gallery ? 'list-flat' : 'layout', layout.gallery ? 'Als Liste zeigen' : 'Als Galerie zeigen', () => { layout.gallery = !layout.gallery; saveLayout(); drawHead(); paint(); }),
     q.text || active ? tool('save', 'Suche speichern', act.saveSearch) : null),
   h('div.filters',
+    filter(q.senders.length > 1 ? `${q.senders.length} Absender` : q.senders[0] || 'Absender', q.senders.length, filterSender, () => { q.senders = []; }),
+    filter(q.day_from || q.day_to ? rangeText(q.day_from, q.day_to) : 'Jahr', q.day_from || q.day_to, filterDay, () => { q.day_from = q.day_to = null; }),
     filter(q.kinds.length ? q.kinds.map(act.kindName).join(', ') : 'Art', q.kinds.length, () => pick('Nach Art filtern', 'kinds', Object.entries(KINDS).filter(([k]) => S.data.kinds[k]).map(([value, [text]]) => ({ value, text, kind: value, detail: number(S.data.kinds[value]) }))), () => { q.kinds = []; }),
     filter(names('categories', 'categories') || 'Kategorie', q.categories.length, () => pick('Nach Kategorie filtern', 'categories', S.data.categories.map((c) => ({ value: c.id, text: c.name, color: c.color, rider: true }))), () => { q.categories = []; }),
     filter(names('tags', 'tags') || 'Tags', q.tags.length, () => pick('Dateien müssen alle gewählten Tags haben', 'tags', S.data.tags.map((t) => ({ value: t.id, text: t.name, color: t.color }))), () => { q.tags = []; }),
-    filter({ 7: 'Letzte 7 Tage', 30: 'Letzte 30 Tage', 365: 'Letztes Jahr' }[q.days] || 'Zeitraum', q.days, (e) => menu(e, [[null, 'Jederzeit'], [7, 'Letzte 7 Tage'], [30, 'Letzte 30 Tage'], [365, 'Letztes Jahr']].map(([days, text]) => ({ icon: q.days === days ? 'check' : 'blank', text, run: () => { q.days = days; act.setScope(q.scope, q.id); } }))), () => { q.days = null; })),
-  layout.gallery ? null : h('div.cols', h('span'), (bills() ? BILL_COLS : COLS).map(([key, text, cls]) => h('button' + (cls ? `.${cls}` : ''), { onclick: () => { if (!key) return; if (q.sort === key) q.desc = !q.desc; else Object.assign(q, { sort: key, desc: ['modified', 'size', 'amount', 'billed'].includes(key) }); fire('query'); } }, text, q.sort === key && icon(q.desc ? 'chevron-down' : 'chevron-up'))))];
+    filter({ 7: 'Letzte 7 Tage', 30: 'Letzte 30 Tage', 365: 'Letztes Jahr' }[q.days] || 'Geändert', q.days, (e) => menu(e, [[null, 'Jederzeit'], [7, 'Letzte 7 Tage'], [30, 'Letzte 30 Tage'], [365, 'Letztes Jahr']].map(([days, text]) => ({ icon: q.days === days ? 'check' : 'blank', text, run: () => { q.days = days; act.setScope(q.scope, q.id); } }))), () => { q.days = null; })),
+  layout.gallery ? null : h('div.cols' + (bills() ? '' : '.plainrow'), h('span'), (bills() ? BILL_COLS : cols()).map(([key, text, cls]) => h('button' + (cls ? `.${cls}` : ''), { onclick: () => { if (!key) return; if (q.sort === key) q.desc = !q.desc; else Object.assign(q, { sort: key, desc: ['modified', 'size', 'amount', 'billed', 'day'].includes(key) }); fire('query'); } }, text, q.sort === key && icon(q.desc ? 'chevron-down' : 'chevron-up'))))];
   if (!box) {
     canvas = h('div.canvas');
     box = h('div.rows', { tabIndex: 0, role: 'listbox', ariaLabel: 'Dateien', ariaMultiSelectable: 'true', onscroll: () => requestAnimationFrame(paint), onkeydown: keys }, canvas);
@@ -92,7 +104,7 @@ export function drawHead() {
 }
 
 const marked = (text) => text.split(/(\u0001.*?\u0002)/).map((part) => (part.startsWith('\u0001') ? h('mark', part.slice(1, -1)) : part));
-const flags = (r) => h('span.flags', r.favorite && icon('star-full'), r.has_note && icon('note'), r.attachment_count ? icon('attach') : null, r.due && !r.due_done && h('span', { title: dueText(r.due) }, icon('calendar')), r.cloud && h('span', { title: 'Liegt nur in iCloud' }, icon('cloud')));
+const flags = (r) => h('span.flags', r.favorite && icon('star-full'), r.has_note && icon('note'), r.attachment_count ? icon('attach') : null, r.links ? h('span', { title: plural(r.links, 'Verknüpfung', 'Verknüpfungen') }, icon('link')) : null, r.due && !r.due_done && h('span', { title: dueText(r.due) }, icon('calendar')), r.cloud && h('span', { title: 'Liegt nur in iCloud' }, icon('cloud')));
 const state = (r, i) => (S.selection.has(r.id) ? ' sel' : '') + (i === cursor ? ' cur' : '') + (r.missing ? ' gone' : '');
 const events = (r, i) => ({ role: 'option', ariaSelected: String(S.selection.has(r.id)), draggable: true, onclick: (e) => select(i, e), ondblclick: () => open(r, false), oncontextmenu: (e) => context(e, i),
   ondragstart: (e) => {
@@ -104,10 +116,10 @@ const events = (r, i) => ({ role: 'option', ariaSelected: String(S.selection.has
 
 function row(r, i) {
   const c = byId('categories', r.category), tall = deep();
-  return h('div.row' + (tall ? '.deep' : ''), { ...events(r, i), title: r.mailbox ? r.name : r.path, style: { top: `${i * heightOf()}px`, ...color(c?.color) } }, h('i.spine'),
+  return h('div.row' + (tall ? '.deep' : '') + (bills() ? '' : '.plainrow'), { ...events(r, i), title: r.mailbox ? r.name : r.path, style: { top: `${i * heightOf()}px`, ...color(c?.color) } }, h('i.spine'),
     h('div', h('div.name', { style: { padding: 0 } }, typeIcon(r.kind), h('span.cut', r.name), flags(r)), tall && h('div.snip.cut', r.snippet ? marked(r.snippet) : r.mailbox ? 'Apple Mail' : r.dir)),
-    ...(bills() ? billCells(r, c) : [h('div.c-cat', h('span.cut.soft', c?.name || '')), h('div.c-tags', h('span.chips', r.tags.map((id) => byId('tags', id)).filter(Boolean).map((t) => h('span.chip', { style: color(t.color) }, h('i.dot'), t.name)))),
-    h('div.c-date.soft.num', S.query.scope === 'due' && r.due ? r.due.split('-').reverse().join('.') : day(r.modified)), h('div.c-size.soft.num', size(r.size))]));
+    ...(bills() ? billCells(r, c) : [h('div.c-from', h('span.cut.soft', r.sender || '')), h('div.c-cat', h('span.cut.soft', c?.name || '')), h('div.c-tags', h('span.chips', r.tags.map((id) => byId('tags', id)).filter(Boolean).map((t) => h('span.chip', { style: color(t.color) }, h('i.dot'), t.name)))),
+    h('div.c-date.soft.num', h('span.cut', dated().show(r))), h('div.c-size.soft.num', size(r.size))]));
 }
 const billCells = (r, c) => [h('div.c-cat', h('span.cut', r.invoice?.sender || '')), h('div.c-tags', h('span.cut.soft', c?.name || '')), h('div.c-date.sum.num', r.invoice?.cents == null ? h('span.faint', 'kein Betrag') : money(r.invoice.cents, r.invoice.currency)), h('div.c-size.soft.num', isoDay(r.invoice?.date))];
 
@@ -145,7 +157,7 @@ export async function paint() {
     const r = rows.get(i);
     if (!r) continue;
     // Unveränderte Zeilen bleiben stehen, damit Vorschaubilder nicht flackern.
-    const key = JSON.stringify([r, bills(), layout.gallery, width, deep(), S.dataTurn]), old = drawn.get(i);
+    const key = JSON.stringify([r, bills(), dated().key, layout.gallery, width, deep(), S.dataTurn]), old = drawn.get(i);
     const node = old?.key === key ? old.node : place(r, i);
     node.className = node.className.replace(/ (sel|cur|gone)\b/g, '') + state(r, i);
     next.set(i, { key, node });
@@ -184,8 +196,10 @@ function drawBulk() {
   bar.hidden = n < 2;
   if (n < 2) return;
   const many = async (work) => work(await fullRows());
-  bar.replaceChildren(h('span.num', `${number(n)} ausgewählt`), h('span.grow'), h('button.btn', { onclick: () => many(act.pickTags) }, 'Tags'), h('button.btn', { onclick: () => many(act.pickCategory) }, 'Kategorie'), h('button.btn', { onclick: () => many(act.pickFolders) }, 'Ordner'), S.data.archive && h('button.btn', { onclick: () => many(fileAway) }, 'Ablegen …'), h('button.btn', { onclick: () => many(act.toggleFavorite) }, icon('star-empty')));
+  bar.replaceChildren(h('span.num', `${number(n)} ausgewählt`), h('span.grow'), h('button.btn', { onclick: () => many(act.pickTags) }, 'Tags'), h('button.btn', { onclick: () => many(act.pickCategory) }, 'Kategorie'), h('button.btn', { onclick: () => many(act.pickFolders) }, 'Ordner'), h('button.btn', { onclick: () => many(linkAll) }, 'Verknüpfen'), allPdf() && h('button.btn', { onclick: () => many(startPages) }, 'Zusammenfügen …'), S.data.archive && h('button.btn', { onclick: () => many(fileAway) }, 'Ablegen …'), h('button.btn', { onclick: () => many(act.toggleFavorite) }, icon('star-empty')));
 }
+
+const allPdf = () => { const rows = selectedRows(); return rows.length === S.selection.size && rows.every((r) => r.kind === 'pdf'); };
 
 /** Zeilen der Auswahl, auch wenn sie noch nicht geladen sind. */
 export async function fullRows() {
@@ -218,7 +232,8 @@ function context(e, i) {
     one && { icon: 'link-external', text: 'Im Standardprogramm öffnen', run: () => shell('open_file', { id: r.id, reveal: false }) }, one && { icon: 'folder-opened', text: 'Im Finder zeigen', run: () => shell('open_file', { id: r.id, reveal: true }) }, null,
     { icon: 'tag', text: 'Tags …', keys: 'T', run: run(act.pickTags) }, { icon: 'bookmark', text: 'Kategorie …', keys: 'K', run: run(act.pickCategory) }, { icon: 'folder', text: 'Ordner …', keys: 'O', run: run(act.pickFolders) },
     S.query.scope === 'folder' && { icon: 'close', text: 'Aus diesem Ordner nehmen', run: () => act.assign([...S.selection], { remove_folders: [S.query.id] }, 'Aus Ordner entfernt') },
-    { icon: 'star-empty', text: r.favorite ? 'Kein Favorit mehr' : 'Favorit', keys: 'F', run: run(act.toggleFavorite) }, { icon: 'calendar', text: 'Frist …', run: run(act.pickDue) }, null,
+    { icon: 'star-empty', text: r.favorite ? 'Kein Favorit mehr' : 'Favorit', keys: 'F', run: run(act.toggleFavorite) }, { icon: 'calendar', text: 'Frist …', run: run(act.pickDue) }, { icon: 'organization', text: 'Absender …', run: run(pickSender) }, !one && { icon: 'link', text: 'Miteinander verknüpfen', run: run(linkAll) }, null,
+    allPdf() && !r.missing && { icon: 'files', text: one ? 'PDF-Seiten bearbeiten …' : 'PDFs zusammenfügen …', run: run(startPages) },
     one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(r.path) }, null,
     S.data.archive && (!r.mailbox || r.attachment_count || !one) && { icon: 'archive', text: one && r.mailbox ? 'Anhänge in Ablage kopieren …' : 'In die Ablage legen …', run: run(fileAway) },
     r.propose && { icon: 'close', text: 'Nicht mehr zur Ablage vorschlagen', run: () => api('filing_refuse', { ids: [...S.selection], on: true }) },

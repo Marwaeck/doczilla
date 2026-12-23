@@ -94,6 +94,9 @@ export async function addSource() { if (await shell('add_source')) toast('Speich
 export async function rescan() { await api('scan'); toast('Speicherorte sind auf dem neuesten Stand.'); }
 export async function saveAs(what) { const path = await shell('save_as', { what }); if (path) toast(`Gesichert: ${path}`); }
 
+/** Filter zurücksetzen, zum Beispiel bevor eine gespeicherte Suche ihre eigenen setzt */
+export const NO_FILTER = { text: '', kinds: [], categories: [], tags: [], days: null, senders: [], day_from: null, day_to: null };
+
 export function setScope(scope, id = null, extra = {}) {
   Object.assign(S.query, { scope, id, ...extra });
   S.selection.clear();

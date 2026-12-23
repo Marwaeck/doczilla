@@ -4,6 +4,8 @@ mod files;
 mod remind;
 mod update;
 
+use doczilla_core::engine::binder::PdfPart;
+use doczilla_core::pages::Page;
 use doczilla_core::scan::Reach;
 use doczilla_core::{extract, native, Engine};
 use serde_json::{json, Value};
@@ -274,6 +276,29 @@ async fn tax_pdf(app: AppHandle, core: Core<'_>, year: i32, ids: Vec<i64>) -> Re
     }).await
 }
 
+/// Seiten zu neuen PDFs zusammenstellen. Bei mehreren Teilen bestimmt der Dialog den Ordner. Vorhandenes wird nie überschrieben.
+#[tauri::command]
+async fn pdf_save(app: AppHandle, core: Core<'_>, sources: Vec<PdfPart>, parts: Vec<Vec<Page>>, name: String) -> Result<Option<Value>, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let name: String = name.chars().map(|c| if "/\\:".contains(c) || c.is_control() { '-' } else { c }).take(120).collect();
+        let name = name.trim_start_matches('.').trim_end_matches(".pdf").to_string();
+        let mut dialog = app.dialog().file();
+        if let Some(home) = core.pdf_home(&sources) { dialog = dialog.set_directory(home); }
+        let targets: Vec<PathBuf> = if parts.len() > 1 {
+            let Some(folder) = dialog.set_title("Ordner für die neuen PDFs").blocking_pick_folder() else { return Ok(None) };
+            let folder = folder.into_path()?;
+            (1..=parts.len()).map(|number| folder.join(format!("{name} Teil {number}.pdf"))).collect()
+        } else {
+            let Some(target) = dialog.set_title("Neues PDF sichern").set_file_name(format!("{name}.pdf")).add_filter("PDF", &["pdf"]).blocking_save_file() else { return Ok(None) };
+            let target = target.into_path()?;
+            let ends = target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+            vec![if ends { target } else { PathBuf::from(format!("{}.pdf", target.display())) }]
+        };
+        core.pdf_build(&sources, &parts, &targets).map(Some)
+    }).await
+}
+
 #[tauri::command]
 async fn choose_update_dir(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
     let core = core.inner().clone();
@@ -297,7 +322,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &Submenu::with_items(app, "Ablage", true, &[
             &item("add_source", "Speicherort hinzufügen …", Some("CmdOrCtrl+O"))?, &item("scan", "Neu einlesen", Some("CmdOrCtrl+R"))?, &line()?,
             &item("new_folder", "Neuer Ordner", Some("CmdOrCtrl+N"))?, &item("new_rule", "Neue Regel", Some("CmdOrCtrl+Shift+N"))?, &line()?,
-            &item("export", "Liste exportieren …", None)?, &item("tax", "Steuerjahr auswerten …", None)?, &item("suggestions", "Vorschläge durchsehen …", None)?, &item("validate", "Datenbank prüfen", None)?, &line()?,
+            &item("export", "Liste exportieren …", None)?, &item("tax", "Steuerjahr auswerten …", None)?, &item("pdf_pages", "PDF-Seiten bearbeiten …", None)?, &item("suggestions", "Vorschläge durchsehen …", None)?, &item("validate", "Datenbank prüfen", None)?, &line()?,
             &item("close_tab", "Tab schließen", Some("CmdOrCtrl+W"))?,
         ])?,
         &Submenu::with_items(app, "Bearbeiten", true, &[
@@ -388,7 +413,7 @@ fn main() {
             let core = context.app_handle().try_state::<Arc<Engine>>().map(|core| core.inner().clone());
             std::thread::spawn(move || responder.respond(files::serve(core.as_deref(), &request)));
         })
-        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export, tax_pdf, remind_status, remind_test, open_notification_settings, clicked_reminder])
+        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export, tax_pdf, pdf_save, remind_status, remind_test, open_notification_settings, clicked_reminder])
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };

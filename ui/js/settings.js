@@ -5,6 +5,7 @@ import { checkUpdate, chooseUpdateDir, installUpdate } from './update.js';
 import { connectMail, disconnectMail, mailbox } from './mailbox.js';
 import { reviewSuggestions } from './suggest.js';
 import { taxExport } from './tax.js';
+import { deleteField, editField, FIELD_KINDS } from './facts.js';
 import { archiveOff, chooseArchive, setupArchive, showHistory } from './filing.js';
 
 export function settingsView() {
@@ -25,6 +26,9 @@ export function settingsView() {
     h('h2', 'Zuordnen und auswerten'),
     setting('Vorschläge', 'DocZilla lernt aus deiner bisherigen Ordnung und schlägt Kategorie und Tags vor. Nur auf diesem Mac, übernommen wird nichts von selbst.', h('button.btn', { onclick: reviewSuggestions }, 'Durchsehen …')),
     setting('Steuerjahr', 'Erstellt eine Übersicht als PDF oder sichert alle Belege eines Jahres als ZIP. Rechnungen erkennt DocZilla in Dateien und E-Mails, nur auf diesem Mac.', h('button.btn', { onclick: taxExport }, 'Steuerjahr auswerten …')),
+    h('h2', 'Eigene Felder'),
+    ...S.data.fields.map((f) => setting(f.name, `${FIELD_KINDS[f.kind][0]}, ${f.count ? `in ${plural(f.count, 'Datei', 'Dateien')} ausgefüllt` : 'noch nirgends ausgefüllt'}`, [h('button.btn', { onclick: () => editField(f) }, 'Umbenennen …'), ' ', h('button.btn', { onclick: () => deleteField(f) }, 'Löschen …')])),
+    setting('Weiteres Feld', 'Zum Beispiel Vertragsnummer, Kündigungsfrist oder Garantie bis. Felder lassen sich in der Suche, beim Sortieren und in Regeln verwenden.', h('button.btn', { onclick: () => editField() }, 'Anlegen …')),
     h('h2', 'Fristen'),
     setting('Erinnern', noticeText(), [h('select', { ariaLabel: 'Erinnern', onchange: (e) => api('setting', { key: 'remind', value: JSON.parse(e.target.value) }) }, [[3, '3 Tage vorher'], [1, 'Am Tag davor'], [7, 'Eine Woche vorher'], [0, 'Nur am Tag selbst'], [false, 'Gar nicht']].map(([v, t]) => h('option', { value: JSON.stringify(v), selected: (S.data.settings.remind ?? 3) === v }, t)))]),
     notices === 'abgelehnt' && setting('Mitteilungen erlauben', 'Öffnet die Systemeinstellungen von macOS.', h('button.btn', { onclick: () => shell('open_notification_settings') }, 'Einstellungen öffnen')),

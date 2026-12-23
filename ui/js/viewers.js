@@ -24,7 +24,7 @@ export function viewFor(tab) {
 async function render(data, tab) {
   try {
     switch (data.type) {
-      case 'pdf': return await pdf(url(data.url));
+      case 'pdf': return await pdf(url(data.url), tab);
       case 'mail': return mail(data, tab);
       case 'image': return picture(url(data.url));
       case 'quicklook': return picture(url(`thumb/${tab.id}/1600`), 'Diese Vorschau stammt von macOS und zeigt die erste Seite.', tab);
@@ -49,7 +49,7 @@ function nothing(reason, tab) {
 // PDF ------------------------------------------------------------------------------------------
 
 let pdfReady;
-function loadPdf() {
+export function loadPdf() {
   return (pdfReady ||= (async () => {
     const lib = await import('../vendor/pdfjs/pdf.min.mjs');
     globalThis.pdfjsLib = lib;
@@ -58,7 +58,7 @@ function loadPdf() {
   })());
 }
 
-async function pdf(address) {
+async function pdf(address, tab) {
   const { lib, ui } = await loadPdf();
   const base = new URL('../vendor/pdfjs/', import.meta.url).href;
   const bytes = await (await fetch(address)).arrayBuffer();
@@ -76,7 +76,7 @@ async function pdf(address) {
   query.oninput = debounce(() => search(), 200);
   const scale = (value) => { viewer.currentScaleValue = value; };
   const bar = h('div.viewbar', page, pages, h('span.grow'), tool('zoom-out', 'Verkleinern', () => viewer.decreaseScale()), zoom, tool('zoom-in', 'Vergrößern', () => viewer.increaseScale()), h('span.wide', tool('arrow-both', 'Seitenbreite', () => scale('page-width')), tool('screen-normal', 'Ganze Seite', () => scale('page-fit')),
-    tool('refresh', 'Drehen', () => { viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; })), h('span.grow'), found, query, h('span.wide', tool('arrow-up', 'Voriger Treffer', () => search(true, true)), tool('arrow-down', 'Nächster Treffer', () => search(false, true))));
+    tool('refresh', 'Ansicht drehen', () => { viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; })), tool('files', 'Seiten ordnen, drehen, trennen oder zusammenfügen …', async () => (await import('./pages.js')).editPages([{ id: tab.id, index: tab.index, name: tab.title }])), h('span.grow'), found, query, h('span.wide', tool('arrow-up', 'Voriger Treffer', () => search(true, true)), tool('arrow-down', 'Nächster Treffer', () => search(false, true))));
   events.on('pagechanging', (e) => { page.value = e.pageNumber; });
   events.on('scalechanging', (e) => { zoom.textContent = `${Math.round(e.scale * 100)} %`; });
   const matches = ({ matchesCount: m }) => { found.textContent = query.value ? (m?.total ? `${m.current} von ${number(m.total)}` : 'Keine Treffer') : ''; };

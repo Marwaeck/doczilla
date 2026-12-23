@@ -10,6 +10,8 @@ pub mod glimpse;
 pub mod invoice;
 pub mod kind;
 pub mod overview;
+pub mod pages;
+pub mod letter;
 pub mod mail;
 pub mod mover;
 pub mod native;

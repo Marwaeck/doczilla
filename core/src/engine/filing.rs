@@ -157,9 +157,9 @@ impl Engine {
             let attached = entry.part.map(|part| attached(path, part)).transpose();
             let original = match &attached { Ok(Some((name, _))) => clean(name), _ => file.name.clone() };
             let settled = is_inside(&file.path, &root) && entry.part.is_none();
-            // Beim Umlagern bleibt das Jahr, sonst zählt das Rechnungsdatum vor dem Datum der Datei.
+            // Beim Umlagern bleibt das Jahr, sonst zählt das Rechnungsdatum vor dem Datum des Dokuments.
             let year = entry.year.or_else(|| settled.then(|| shelf(&file.path, &root)).flatten().map(|(_, year)| year))
-                .or_else(|| file.invoice.as_ref()?.date.as_ref()?.get(..4)?.parse().ok()).unwrap_or_else(|| year_of(file.modified));
+                .or_else(|| file.invoice.as_ref()?.date.as_ref()?.get(..4)?.parse().ok()).or_else(|| file.day.get(..4)?.parse().ok()).unwrap_or_else(|| year_of(file.modified));
             let name = entry.name.as_deref().map_or(original.as_str(), str::trim).to_string();
             let meta = path.symlink_metadata().ok();
             let is_package = meta.as_ref().is_some_and(|m| m.is_dir());
@@ -276,7 +276,7 @@ impl Engine {
             self.change(|db| {
                 for (file, part, to) in &copies {
                     if let Some(part) = part { db.execute("INSERT OR REPLACE INTO links (file, mail, part) SELECT id, ?1, ?2 FROM files WHERE path=?3", params![file, *part as i64, to])?; }
-                    for (table, columns) in [("file_tags", "target, state"), ("file_folders", "target, state"), ("file_meta", "category_manual, category, favorite, note, due, due_done")] {
+                    for (table, columns) in [("file_tags", "target, state"), ("file_folders", "target, state"), ("file_fields", "target, value"), ("file_meta", "category_manual, category, favorite, note, due, due_done, sender, day")] {
                         db.execute(&format!("INSERT OR IGNORE INTO {table} (file, {columns}) SELECT f.id, {columns} FROM {table}, files f WHERE file=?1 AND f.path=?2"), (file, to))?;
                     }
                 }

@@ -32,7 +32,8 @@ pub struct Source<'a> {
     pub known: &'a [String],
 }
 
-macro_rules! pattern { ($name:ident, $text:expr) => { static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).unwrap()); } }
+macro_rules! pattern { ($name:ident, $text:expr) => { pub(crate) static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).unwrap()); } }
+pub(crate) use pattern;
 
 pattern!(STRONG, r"(?i)rechnungs?[- ]?(nummer|nr\b|datum|betrag)|invoice (number|no\b|date|total)|\bquittung\b|kassenbon|kassenbeleg|\bbeleg[- ]?(nummer|nr\b)|\bihre (\w+ )?rechnung\b|\byour (\w+ )?(invoice|receipt)\b|bestellung.{0,40}rechnung");
 pattern!(TITLE, r"(?im)^\s*(\w{0,20}rechnung|jahresabrechnung|\w{0,20}abrechnung|gutschrift|invoice|tax invoice|receipt)\b[^.!?]{0,60}$");
@@ -95,7 +96,7 @@ fn month(name: &str) -> Option<u32> {
     NAMES.iter().find(|(start, _)| name.starts_with(start)).map(|(_, number)| *number)
 }
 
-fn dates(text: &str) -> Vec<NaiveDate> {
+pub(crate) fn dates(text: &str) -> Vec<NaiveDate> {
     let latest = chrono::Local::now().year() + 2;
     DATE.captures_iter(text).filter_map(|found| {
         let part = |index: usize| found.get(index).map(|m| m.as_str());
@@ -109,7 +110,7 @@ fn dates(text: &str) -> Vec<NaiveDate> {
 }
 
 /// Datum hinter einer Beschriftung, in derselben oder der nächsten Zeile.
-fn date_after(lines: &[&str], label: &Regex) -> Option<NaiveDate> {
+pub(crate) fn date_after(lines: &[&str], label: &Regex) -> Option<NaiveDate> {
     lines.iter().enumerate().find_map(|(index, line)| {
         let at = label.find(line)?;
         let near: String = line[at.start()..].chars().take(70).collect();
@@ -118,7 +119,7 @@ fn date_after(lines: &[&str], label: &Regex) -> Option<NaiveDate> {
 }
 
 /// Der Text ohne Zahlungsfristen. Sie sollen nie als Rechnungsdatum gelten.
-fn without_deadlines(lines: &[&str]) -> Vec<String> {
+pub(crate) fn without_deadlines(lines: &[&str]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::with_capacity(lines.len());
     let mut skip = false;
     for line in lines {
@@ -153,14 +154,7 @@ fn number(text: &str, lines: &[&str]) -> Option<String> {
 fn sender(source: &Source, text: &str, lines: &[&str]) -> Option<String> {
     let plain = fold(text);
     if let Some(known) = source.known.iter().filter(|name| name.chars().count() >= 4 && plain.contains(&fold(name))).max_by_key(|name| name.len()) { return Some(known.clone()); }
-    if let Some(from) = source.from {
-        let (name, address) = from.split_once('<').map_or(("", from), |(name, address)| (name.trim().trim_matches('"'), address.trim_end_matches('>')));
-        if !name.is_empty() { return Some(tidy(name)); }
-        // service@rechnung.stadtwerke.de -> stadtwerke.de
-        let host = address.rsplit('@').next()?.trim();
-        let parts: Vec<&str> = host.split('.').collect();
-        return (parts.len() >= 2).then(|| parts[parts.len() - 2..].join("."));
-    }
+    if let Some(from) = source.from { return from_header(from); }
     lines.iter().take(400).find_map(|line| {
         line.split(['·', '|', '•', ',', ';', '\t']).flat_map(|part| part.split(" - ")).flat_map(|part| part.split("   ")).map(str::trim).find(|part| {
             let length = part.chars().count();
@@ -169,7 +163,17 @@ fn sender(source: &Source, text: &str, lines: &[&str]) -> Option<String> {
     })
 }
 
-fn tidy(name: &str) -> String { name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect() }
+/// Absender aus der Kopfzeile einer E-Mail
+pub(crate) fn from_header(from: &str) -> Option<String> {
+    let (name, address) = from.split_once('<').map_or(("", from), |(name, address)| (name.trim().trim_matches('"'), address.trim_end_matches('>')));
+    if !name.is_empty() { return Some(tidy(name)); }
+    // service@rechnung.stadtwerke.de -> stadtwerke.de
+    let host = address.rsplit('@').next()?.trim();
+    let parts: Vec<&str> = host.split('.').collect();
+    (parts.len() >= 2).then(|| parts[parts.len() - 2..].join("."))
+}
+
+pub(crate) fn tidy(name: &str) -> String { name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect() }
 
 /// Inhalt des ersten passenden XML-Elements, gleich welcher Namensraum.
 fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {

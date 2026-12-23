@@ -7,9 +7,16 @@ const FIELDS = {
   name: ['Dateiname', TEXT, 'z. B. Rechnung'], content: ['Inhalt', [['contains', 'enthält'], ['not_contains', 'enthält nicht']], 'z. B. Kundennummer 4711'],
   ext: ['Dateiendung', [['is', 'ist'], ['is_not', 'ist nicht']], 'z. B. pdf, docx'], kind: ['Art', [['is', 'ist'], ['is_not', 'ist nicht']]],
   path: ['Speicherort', TEXT, 'z. B. Downloads'], size: ['Größe', [['greater', 'größer als'], ['less', 'kleiner als']], 'MB'],
+  from: ['Absender', TEXT, 'z. B. Krankenkasse'], day: ['Dokumentdatum', [['year', 'im Zeitraum'], ['from', 'ab'], ['until', 'bis'], ['within', 'in den letzten'], ['older', 'vor mehr als']], 'z. B. 2025 oder 03.2025'],
   sender: ['Rechnung von', TEXT, 'z. B. Stadtwerke'], amount: ['Rechnungsbetrag', [['greater', 'größer als'], ['less', 'kleiner als']], '100'],
   modified: ['Geändert', [['within', 'in den letzten'], ['older', 'vor mehr als']], 'Tage'], created: ['Erstellt', [['within', 'in den letzten'], ['older', 'vor mehr als']], 'Tage'],
 };
+const FILLED = [['set', 'ist ausgefüllt'], ['unset', 'ist leer']], NUMBER = [['greater', 'größer als'], ['less', 'kleiner als'], ['is', 'ist genau']];
+const OWN = { text: [[...TEXT, ...FILLED], 'Wert'], number: [[...NUMBER, ...FILLED], '0'], money: [[...NUMBER, ...FILLED], '100'],
+  date: [[['soon', 'in den nächsten'], ['past', 'liegt zurück'], ['year', 'im Zeitraum'], ['from', 'ab'], ['until', 'bis'], ...FILLED], 'z. B. 2027 oder 31.12.2027'] };
+const DAYS = ['within', 'older', 'soon'], EMPTY = ['set', 'unset', 'past'];
+/** Feste Eigenschaften und eigene Felder: Schlüssel -> [Name, Vergleiche, Hinweis] */
+const known = () => ({ ...FIELDS, ...Object.fromEntries(S.data.fields.map((f) => [`field:${f.id}`, [f.name, ...OWN[f.kind]]])) });
 const ACTIONS = { category: ['Kategorie setzen', 'categories'], tag: ['Tag vergeben', 'tags'], folder: ['In Ordner zeigen', 'folders'], favorite: ['Als Favorit markieren'], archive: ['Zur Ablage vorschlagen'] };
 
 const options = (list, value) => list.map(([v, text]) => h('option', { value: v, selected: v === value }, text));
@@ -25,12 +32,12 @@ export function ruleView(tab, change, close) {
   const touched = () => { if (!tab.dirty) change({ dirty: true }); preview(); };
 
   const drawConditions = () => conditions.replaceChildren(...rule.conditions.map((c, i) => {
-    const [, ops, hint] = FIELDS[c.field] || FIELDS.name;
-    const value = c.field === 'kind' ? h('select', { onchange: (e) => { c.value = e.target.value; touched(); } }, options([['', 'Bitte wählen'], ...Object.entries(KINDS).map(([k, [t]]) => [k, t])], c.value))
-      : h('input', { type: 'text', value: c.value, placeholder: hint, ariaLabel: 'Wert', oninput: (e) => { c.value = e.target.value; touched(); } });
-    const unit = { size: 'MB', amount: 'Euro', modified: 'Tagen', created: 'Tagen' }[c.field];
-    return h('div.line', h('select', { ariaLabel: 'Eigenschaft', onchange: (e) => { c.field = e.target.value; c.op = FIELDS[c.field][1][0][0]; c.value = ''; drawConditions(); touched(); } }, options(Object.entries(FIELDS).map(([k, [t]]) => [k, t]), c.field)),
-      h('select', { ariaLabel: 'Vergleich', onchange: (e) => { c.op = e.target.value; touched(); } }, options(ops, c.op)), value, unit && h('span.soft', unit), tool('trash', 'Bedingung entfernen', () => { rule.conditions.splice(i, 1); drawConditions(); touched(); }));
+    const all = known(), gone = !all[c.field], [, ops, hint] = all[c.field] || ['', [[c.op, 'gibt es nicht mehr']], ''];
+    const value = EMPTY.includes(c.op) || gone ? h('span.grow') : c.field === 'kind' ? h('select', { onchange: (e) => { c.value = e.target.value; touched(); } }, options([['', 'Bitte wählen'], ...Object.entries(KINDS).map(([k, [t]]) => [k, t])], c.value))
+      : h('input', { type: 'text', value: c.value, placeholder: DAYS.includes(c.op) ? 'Tage' : hint, ariaLabel: 'Wert', oninput: (e) => { c.value = e.target.value; touched(); } });
+    const unit = EMPTY.includes(c.op) || gone ? null : DAYS.includes(c.op) ? 'Tagen' : { size: 'MB', amount: 'Euro' }[c.field] || (byId('fields', Number(c.field.split(':')[1]))?.kind === 'money' ? 'Euro' : null);
+    return h('div.line', h('select', { ariaLabel: 'Eigenschaft', onchange: (e) => { c.field = e.target.value; c.op = known()[c.field][1][0][0]; c.value = ''; drawConditions(); touched(); } }, options([...Object.entries(all).map(([k, [t]]) => [k, t]), ...(gone ? [[c.field, 'Gelöschtes Feld']] : [])], c.field)),
+      h('select', { ariaLabel: 'Vergleich', onchange: (e) => { c.op = e.target.value; drawConditions(); touched(); } }, options(ops, c.op)), value, unit && h('span.soft', unit), tool('trash', 'Bedingung entfernen', () => { rule.conditions.splice(i, 1); drawConditions(); touched(); }));
   }));
 
   const drawActions = () => actions.replaceChildren(...rule.actions.map((a, i) => {

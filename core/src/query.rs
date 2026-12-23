@@ -1,4 +1,4 @@
-use crate::{fold, is_inside, rules::Item};
+use crate::{fold, is_inside, letter, rules::{self, Field, Item}};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -16,6 +16,12 @@ pub struct Query {
     pub tags: Vec<i64>,
     /// Geändert in den letzten n Tagen
     pub days: Option<i64>,
+    /// Einer dieser Absender
+    pub senders: Vec<String>,
+    /// Dokumentdatum von und bis, JJJJ-MM-TT
+    pub day_from: Option<String>,
+    pub day_to: Option<String>,
+    /// auch day (Dokumentdatum) und field:ID
     pub sort: String,
     pub desc: bool,
 }
@@ -30,9 +36,17 @@ pub struct Terms {
 
 const FIELDS: &[(&str, &str)] = &[("tag", "tag"), ("kategorie", "category"), ("kat", "category"), ("art", "kind"),
     ("endung", "ext"), ("ordner", "folder"), ("pfad", "path"), ("notiz", "note"),
-    ("absender", "sender"), ("rechnung", "number"), ("betrag", "amount")];
+    ("absender", "sender"), ("rechnung", "number"), ("betrag", "amount"), ("datum", "day"), ("jahr", "day")];
 
-pub fn parse(text: &str) -> Terms {
+/// Name ohne Leer- und Satzzeichen: „Garantie bis“ sucht man als garantiebis:2027
+pub fn compact(name: &str) -> String { fold(name).chars().filter(|c| c.is_alphanumeric()).collect() }
+
+pub fn is_reserved(name: &str) -> bool { FIELDS.iter().any(|(word, _)| *word == compact(name)) }
+
+pub fn parse(text: &str) -> Terms { parse_with(text, &HashMap::new()) }
+
+/// Wie `parse`, kennt aber auch die eigenen Felder.
+pub fn parse_with(text: &str, own: &HashMap<i64, Field>) -> Terms {
     let mut parts: Vec<String> = Vec::new();
     let (mut part, mut quoted) = (String::new(), false);
     for c in text.chars() {
@@ -46,9 +60,11 @@ pub fn parse(text: &str) -> Terms {
     let mut terms = Terms::default();
     for part in parts.iter().map(|p| fold(p.trim())).filter(|p| !p.is_empty()) {
         if let Some((key, value)) = part.split_once(':') {
-            if let Some((_, field)) = FIELDS.iter().find(|(name, _)| *name == key) {
-                if !value.is_empty() {
-                    terms.fields.push((field.to_string(), value.to_string()));
+            let field = FIELDS.iter().find(|(name, _)| *name == key).map(|(_, field)| field.to_string())
+                .or_else(|| own.iter().find(|(_, field)| compact(&field.name) == compact(key)).map(|(id, _)| format!("field:{id}")));
+            if let Some(field) = field {
+                if !value.trim().is_empty() {
+                    terms.fields.push((field, value.trim().to_string()));
                 }
                 continue;
             }
@@ -76,6 +92,7 @@ pub struct Context<'a> {
     pub categories: &'a HashMap<i64, String>,
     pub tags: &'a HashMap<i64, String>,
     pub folder_names: &'a HashMap<i64, String>,
+    pub fields: &'a HashMap<i64, Field>,
     /// Ordner samt Unterordnern für den Bereich "folder"
     pub folder_tree: HashSet<i64>,
     pub source: Option<String>,
@@ -102,11 +119,17 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
         "number" => item.file.invoice.as_ref().and_then(|bill| bill.number.as_ref()).is_some_and(|number| fold(number).contains(value)),
         "amount" => item.file.invoice.as_ref().and_then(|bill| bill.cents).is_some_and(|cents| amount_matches(cents, value)),
         "note" => fold(&item.note).contains(value),
-        _ => false,
+        "day" => day_matches(&item.file.day, value),
+        _ => own_id(field).and_then(|id| Some((ctx.fields.get(&id)?, item.file.fields.get(&id)?))).is_some_and(|(field, entry)| match field.kind.as_str() {
+            "date" => day_matches(entry, value),
+            "number" | "money" => entry.parse().is_ok_and(|entry| number_matches(entry, value)),
+            _ => fold(entry).contains(value),
+        }),
     };
     // Das Postfach drängt sich beim Blättern nicht zwischen die Dateien. Suche und Filter finden es trotzdem.
     let browsing = ["", "all", "recent", "unsorted"].contains(&query.scope.as_str()) && query.text.trim().is_empty()
-        && query.kinds.is_empty() && query.categories.is_empty() && query.tags.is_empty();
+        && query.kinds.is_empty() && query.categories.is_empty() && query.tags.is_empty() && query.senders.is_empty() && query.day_from.is_none() && query.day_to.is_none();
+    let senders: HashSet<String> = query.senders.iter().map(|name| fold(name)).collect();
     let in_scope = |item: &Item| match query.scope.as_str() {
         _ if browsing && item.file.mailbox => false,
         "mail" => item.file.mailbox,
@@ -131,6 +154,9 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
             && (query.categories.is_empty() || item.category.is_some_and(|id| query.categories.contains(&id)))
             && query.tags.iter().all(|id| item.tags.contains(id))
             && query.days.is_none_or(|days| ctx.now - item.file.modified <= days * 86_400_000)
+            && (senders.is_empty() || senders.contains(&item.file.fold_sender))
+            && query.day_from.as_ref().is_none_or(|from| item.file.day >= *from)
+            && query.day_to.as_ref().is_none_or(|to| item.file.day <= *to)
             && terms.fields.iter().all(|(field, value)| field_matches(item, field, value))
             && !terms.not.iter().any(|word| item.haystack.contains(word.as_str()))
             && (terms.words.iter().all(|word| item.haystack.contains(word.as_str())) || ctx.content_hits.contains(&item.file.id))
@@ -152,11 +178,26 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
             "billed" => billed(a).cmp(&billed(b)),
             "sender" => sender(a).cmp(sender(b)),
             "due" => a.due.cmp(&b.due),
+            "day" => a.file.day.cmp(&b.file.day),
             "created" => a.file.created.cmp(&b.file.created),
             _ => a.file.modified.cmp(&b.file.modified),
         }
     };
+    let sorted = own_id(&query.sort).and_then(|id| Some((id, ctx.fields.get(&id)?)));
+    let by_field = |a: &Item, b: &Item| -> Option<Ordering> {
+        let (id, field) = sorted?;
+        let order = match (a.file.fields.get(&id), b.file.fields.get(&id)) {
+            // Leere Felder stehen in beiden Richtungen am Ende.
+            (None, None) => return None,
+            (None, _) => return Some(Ordering::Greater),
+            (_, None) => return Some(Ordering::Less),
+            (Some(a), Some(b)) if ["number", "money"].contains(&field.kind.as_str()) => a.parse::<f64>().unwrap_or(0.0).total_cmp(&b.parse().unwrap_or(0.0)),
+            (Some(a), Some(b)) => natural(&fold(a), &fold(b)),
+        };
+        Some(if query.desc { order.reverse() } else { order })
+    };
     hits.sort_by(|&a, &b| {
+        if let Some(order) = by_field(&items[a], &items[b]).filter(|order| order.is_ne()) { return order; }
         let order = compare(&items[a], &items[b]);
         let order = if query.desc && query.scope != "duplicates" { order.reverse() } else { order };
         order.then_with(|| items[a].file.path.cmp(&items[b].file.path))
@@ -165,13 +206,24 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
 }
 
 /// Beispiele: 49,90 oder >100 oder <50 oder 10-20
-fn amount_matches(cents: i64, value: &str) -> bool {
-    let read = |text: &str| -> Option<i64> { text.trim_matches('€').replace(',', ".").parse::<f64>().ok().map(|value| (value * 100.0).round() as i64) };
-    if let Some(limit) = value.strip_prefix('>') { return read(limit).is_some_and(|limit| cents > limit); }
-    if let Some(limit) = value.strip_prefix('<') { return read(limit).is_some_and(|limit| cents < limit); }
-    if let Some((from, to)) = value.split_once('-') { return read(from).zip(read(to)).is_some_and(|(from, to)| (from..=to).contains(&cents)); }
-    read(value) == Some(cents)
+fn number_matches(entry: f64, value: &str) -> bool {
+    if let Some(limit) = value.strip_prefix('>') { return rules::number(limit).is_some_and(|limit| entry > limit); }
+    if let Some(limit) = value.strip_prefix('<') { return rules::number(limit).is_some_and(|limit| entry < limit); }
+    if let Some((from, to)) = value.split_once('-').filter(|(from, _)| !from.is_empty()) { return rules::number(from).zip(rules::number(to)).is_some_and(|(from, to)| (from..=to).contains(&entry)); }
+    rules::number(value) == Some(entry)
 }
+
+fn amount_matches(cents: i64, value: &str) -> bool { number_matches(cents as f64 / 100.0, value) }
+
+/// Beispiele: 2025 oder 03.2025 oder 12.03.2025 oder >2024 oder 2023-2025
+fn day_matches(day: &str, value: &str) -> bool {
+    if let Some(limit) = value.strip_prefix('>') { return letter::span(limit).is_some_and(|(_, to)| day > to.as_str()); }
+    if let Some(limit) = value.strip_prefix('<') { return letter::span(limit).is_some_and(|(from, _)| day < from.as_str()); }
+    let whole = letter::span(value).or_else(|| { let (from, to) = value.split_once('-')?; Some((letter::span(from)?.0, letter::span(to)?.1)) });
+    whole.is_some_and(|(from, to)| (from.as_str()..=to.as_str()).contains(&day))
+}
+
+fn own_id(field: &str) -> Option<i64> { field.strip_prefix("field:")?.parse().ok() }
 
 fn kind_alias(value: &str) -> Option<&'static str> {
     Some(match value {

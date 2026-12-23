@@ -1,12 +1,13 @@
-//! Rechnungsdaten in der Datenbank und Erinnerungen an Fristen.
+//! Rechnungsdaten, Absender und Datum in der Datenbank und Erinnerungen an Fristen.
 use super::*;
 use invoice::{Invoice, Source};
+use letter::Letter;
 
 const EMPTY: &str = "coalesce(cents, number, sender, date) IS NULL";
 
-/// Absender, die der Nutzer selbst eingetragen hat. Sie werden in anderen Rechnungen wiedererkannt.
+/// Absender, die der Nutzer selbst eingetragen hat. Sie werden in anderen Dokumenten wiedererkannt.
 pub(super) fn known_senders(db: &Connection) -> Result<Vec<String>> {
-    Ok(db.prepare("SELECT DISTINCT sender FROM invoices WHERE manual=1 AND sender IS NOT NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    Ok(db.prepare("SELECT sender FROM invoices WHERE manual=1 AND sender IS NOT NULL UNION SELECT sender FROM file_meta WHERE sender <> ''")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
 
 /// Steht in einer E-Mail kein Rechnungsdatum, gilt das Datum der E-Mail.
@@ -17,7 +18,16 @@ pub(super) fn load(db: &Connection) -> Result<HashMap<i64, Invoice>> {
 }
 
 /// Entfernt Ausgelesenes, aber nie Eingetragenes.
-pub(super) fn forget(db: &Connection, id: i64) -> Result<()> { exec(db, "DELETE FROM invoices WHERE file=?1 AND manual=0", id) }
+pub(super) fn forget(db: &Connection, id: i64) -> Result<()> {
+    exec(db, "DELETE FROM letters WHERE file=?1", id)?;
+    exec(db, "DELETE FROM invoices WHERE file=?1 AND manual=0", id)
+}
+
+/// Sieht Dokumente ohne Absender noch einmal an, ein neuer Name könnte passen.
+pub(super) fn review(db: &Connection) -> Result<()> {
+    db.execute("UPDATE files SET billed=0 WHERE indexed=1 AND id NOT IN (SELECT file FROM letters WHERE sender IS NOT NULL)", [])?;
+    Ok(())
+}
 
 fn store_bill(db: &Connection, id: i64, bill: &Invoice, manual: bool) -> Result<()> {
     db.execute("INSERT OR REPLACE INTO invoices (file, manual, sender, number, date, cents, currency, payable) SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)",
@@ -27,13 +37,19 @@ fn store_bill(db: &Connection, id: i64, bill: &Invoice, manual: bool) -> Result<
 
 /// Durchsucht den erfassten Text und merkt sich das Ergebnis. Liefert, ob die Datei als Rechnung gilt.
 pub(super) fn note(db: &Connection, id: i64, path: &str, title: Option<&str>, text: &str, known: &[String]) -> Result<bool> {
-    let entered: Option<bool> = db.query_row(&format!("SELECT NOT ({EMPTY}) FROM invoices WHERE file=?1 AND manual=1"), [id], |r| r.get(0)).optional()?;
-    if let Some(counts) = entered { return Ok(counts); }
     let kind = kind::kind_of(&kind::ext_of(file_name(path)));
     // Der Suchtext einer E-Mail beginnt mit Betreff und Absender.
     let from = text.lines().nth(1).filter(|line| kind == "mail" && !line.trim().is_empty());
-    let found = std::panic::catch_unwind(|| invoice::read(&Source { name: title.unwrap_or(file_name(path)), kind, from, known }, text)).ok().flatten();
-    match &found { Some(bill) => store_bill(db, id, bill, false)?, None => forget(db, id)? }
+    let source = Source { name: title.unwrap_or(file_name(path)), kind, from, known };
+    let letter = std::panic::catch_unwind(|| letter::read(&source, text)).unwrap_or_default();
+    exec(db, "DELETE FROM letters WHERE file=?1", id)?;
+    if letter != Letter::default() {
+        db.execute("INSERT INTO letters (file, sender, day) SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM files WHERE id=?1)", params![id, letter.sender, letter.day])?;
+    }
+    let entered: Option<bool> = db.query_row(&format!("SELECT NOT ({EMPTY}) FROM invoices WHERE file=?1 AND manual=1"), [id], |r| r.get(0)).optional()?;
+    if let Some(counts) = entered { return Ok(counts); }
+    let found = std::panic::catch_unwind(|| invoice::read(&source, text)).ok().flatten();
+    match &found { Some(bill) => store_bill(db, id, bill, false)?, None => exec(db, "DELETE FROM invoices WHERE file=?1 AND manual=0", id)? }
     Ok(found.is_some())
 }
 
@@ -52,7 +68,7 @@ pub(super) fn german(day: &str) -> String { day.splitn(3, '-').collect::<Vec<_>>
 impl Engine {
     /// Holt Rechnungsdaten aus Texten, die schon im Suchindex stehen: nach einem Update oder nach der Texterkennung.
     pub(super) fn read_bills(&self, db: &mut Connection) -> Result<usize> {
-        let todo: Vec<(i64, String, Option<String>)> = db.prepare("SELECT id, path, title FROM files WHERE billed=0 AND indexed=1 AND missing=0 LIMIT 200")?
+        let todo: Vec<(i64, String, Option<String>)> = db.prepare("SELECT id, path, title FROM files WHERE billed=0 AND id IN (SELECT rowid FROM fts) AND missing=0 LIMIT 200")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
         if todo.is_empty() { return Ok(0); }
         let known = known_senders(db)?;
@@ -75,8 +91,7 @@ impl Engine {
         let name = self.shot().get(id)?.file.name.clone();
         self.change(|db| {
             store_bill(db, id, &bill, true)?;
-            // Rechnungen ohne Absender noch einmal ansehen, der neue Name könnte passen.
-            if bill.sender.is_some() { db.execute("UPDATE files SET billed=0 WHERE indexed=1 AND id IN (SELECT file FROM invoices WHERE manual=0 AND sender IS NULL)", [])?; }
+            if bill.sender.is_some() { review(db)?; }
             store::log(db, &format!("Rechnungsdaten geändert: {name}"))
         })?;
         self.wake_indexer();

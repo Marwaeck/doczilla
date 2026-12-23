@@ -112,10 +112,13 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .cols button { display: flex; align-items: center; gap: 3px; height: 100%; padding: 0 8px; overflow: hidden; white-space: nowrap; }
 .cols button:hover { color: var(--text); }
 .cols .codicon { font-size: 13px; }
-.c-cat, .c-tags, .c-date, .c-size { display: none !important; }
+.c-from, .c-cat, .c-tags, .c-date, .c-size { display: none !important; }
 @container list (min-width: 360px) { .cols, .row { grid-template-columns: 5px minmax(140px, 1fr) 104px; } .c-date { display: flex !important; } }
 @container list (min-width: 620px) { .cols, .row { grid-template-columns: 5px minmax(180px, 1fr) 120px 104px 78px; } .c-cat, .c-size { display: flex !important; } }
 @container list (min-width: 860px) { .cols, .row { grid-template-columns: 5px minmax(240px, 1fr) 140px 210px 104px 84px; } .c-tags { display: flex !important; } }
+@container list (min-width: 780px) { .plainrow { grid-template-columns: 5px minmax(180px, 1fr) 150px 120px 104px 78px; } .c-from { display: flex !important; } }
+@container list (min-width: 860px) { .plainrow { grid-template-columns: 5px minmax(200px, 1fr) 150px 120px 150px 104px 78px; } }
+@container list (min-width: 1060px) { .plainrow { grid-template-columns: 5px minmax(240px, 1fr) 190px 140px 210px 104px 84px; } }
 .rows { flex: 1; overflow: auto; position: relative; }
 .rows:focus-visible { outline: none; }
 .canvas { position: relative; }
@@ -314,3 +317,19 @@ label.planrow { cursor: default; } .dialog label.planrow input[type=checkbox] { 
 .aliasline { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--soft); } .dialog .aliasline input { width: auto; margin: 0; } .aliasline[hidden] { display: none; }
 .taxsum { min-width: 92px; text-align: right; }
 .cols .sum, .row .sum { text-align: right; justify-content: flex-end; }
+
+/* Absender, Datum und eigene Felder */
+.facts dl { align-items: center; grid-template-columns: minmax(62px, max-content) minmax(0, 1fr); } .facts dt { max-width: 110px; } .facts dd { display: flex; align-items: center; min-width: 0; min-height: 24px; }
+.facts .value { flex: 0 1 auto; min-width: 0; text-align: left; padding: 2px 5px; margin-left: -5px; border-radius: 3px; overflow-wrap: anywhere; } .facts .value:hover { background: var(--hover); }
+.facts dd .tool { flex: none; width: 22px; height: 22px; } .facts .inline { flex: 1; min-width: 0; margin-left: -5px; } .facts .inline input { width: 100%; height: 24px; padding: 0 5px; }
+.dialog select { width: 100%; margin-top: 10px; }
+
+/* PDF-Seiten */
+.dialog.pagesdialog { width: min(980px, 95vw); height: 86vh; } .pagetools { margin: 0 0 12px; }
+.pages { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); align-content: start; gap: 10px 14px; padding: 24px 14px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--base); }
+.page { position: relative; display: flex; flex-direction: column; padding: 6px; border-radius: 4px; } .page:hover { background: var(--hover); } .page.drop { box-shadow: inset 3px 0 0 var(--accent); }
+.page.split::before { content: ''; position: absolute; left: -8px; top: -18px; bottom: 0; border-left: 2px dashed var(--accent); }
+.partmark { position: absolute; left: -3px; top: -19px; font-size: 11.5px; color: var(--accent); white-space: nowrap; }
+.sheetbox { height: 156px; display: grid; place-items: center; } .sheetbox canvas { box-shadow: 0 1px 4px rgba(0, 0, 0, .3); background: #fff; }
+.pagebar { display: flex; align-items: center; margin-top: 4px; font-size: 12px; } .pagebar .tool { width: 22px; height: 22px; }
+.dialog .pagenote { margin: 10px 0 0; color: var(--gold); } .dialog.pagesdialog .actions input { flex: 0 1 300px; width: auto; }

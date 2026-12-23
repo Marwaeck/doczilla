@@ -147,17 +147,18 @@ export function quickPick({ placeholder, items, multi, create, createText, value
   load();
 }
 
-/** Dialog mit optionalem Namensfeld und Farbwahl. Liefert null bei Abbruch. */
-export function ask({ title, text, ok, danger, name, tint }) {
+/** Dialog mit optionalem Namensfeld, Farbwahl und Auswahl ([Wert, Text]). Liefert null bei Abbruch. */
+export function ask({ title, text, ok, danger, name, tint, choices }) {
   return new Promise((done) => {
     const before = document.activeElement;
     const end = (value) => { veil.remove(); before?.focus?.({ preventScroll: true }); done(value); };
     const field = name !== undefined && h('input', { type: 'text', value: name, ariaLabel: 'Name' });
-    const finish = () => { if (field && !field.value.trim()) return field.focus(); end({ name: field ? field.value.trim() : '', color: tint }); };
+    const select = choices && h('select', { ariaLabel: 'Art' }, choices.map(([value, label]) => h('option', { value }, label)));
+    const finish = () => { if (field && !field.value.trim()) return field.focus(); end({ name: field ? field.value.trim() : '', color: tint, choice: select?.value }); };
     const colors = tint && h('div.colors', COLORS.map((c) => h('button' + (c === tint ? '.on' : ''), { type: 'button', title: c, ariaLabel: `Farbe ${c}`, style: color(c),
       onclick: (e) => { tint = c; for (const b of colors.children) b.classList.toggle('on', b === e.currentTarget); } })));
     const veil = h('div.veil', h('form.dialog', { role: 'dialog', ariaLabel: title, onsubmit: (e) => { e.preventDefault(); finish(); } },
-      h('h2', title), text && h('p', text), field, colors,
+      h('h2', title), text && h('p', text), field, select, colors,
       h('div.actions', h('button.btn', { type: 'button', onclick: () => end(null) }, 'Abbrechen'), h('button.btn' + (danger ? '.danger' : '.main'), { type: 'submit' }, ok))));
     veil.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') end(null); };
     document.body.append(veil);
