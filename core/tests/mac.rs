@@ -95,7 +95,16 @@ fn echtes_laufwerk() {
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         PathBuf::from(text.lines().find_map(|line| line.split('\t').map(str::trim).find(|part| part.starts_with("/Volumes/"))).unwrap_or_else(|| panic!("{text}")))
     };
-    let detach = |volume: &Path| assert!(Command::new("/usr/bin/hdiutil").arg("detach").arg(volume).status().unwrap().success());
+    // Spotlight kann ein frisch eingehängtes Laufwerk kurz festhalten. Erzwungen wird nichts.
+    let detach = |volume: &Path| {
+        let tries: Vec<String> = (0..20).map_while(|n| {
+            if n > 0 { std::thread::sleep(std::time::Duration::from_millis(500)); }
+            let out = Command::new("/usr/bin/hdiutil").arg("detach").arg(volume).output().unwrap();
+            (!out.status.success() && volume.exists()).then(|| String::from_utf8_lossy(&out.stderr).into_owned())
+        }).collect();
+        if !tries.is_empty() { println!("Aushängen brauchte weitere Versuche: {tries:?}"); }
+        assert!(!volume.exists(), "{tries:?}");
+    };
     let volume = attach();
     let name = format!("DocZilla-Wegwerfdatei-{}.txt", std::process::id());
     let lab = Lab::new(&base, &name);
