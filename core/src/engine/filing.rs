@@ -377,7 +377,10 @@ impl Engine {
                 let Some(mut entry) = load_moves(&db, "id=?1 AND state='erledigt' AND copy=0", id)?.pop() else { continue };
                 match whereabouts(&db, &entry)? {
                     Some(path) => { entry.target = path; moves.push(entry); }
-                    None => outcomes.push(Outcome { ok: false, from: entry.target, to: entry.source, copy: false, note: "Die Datei ist nicht mehr auffindbar.".into() }),
+                    None => {
+                        let note = if native::mounted(Path::new(&entry.target)) { "Die Datei ist nicht mehr auffindbar." } else { "Das Laufwerk mit der Datei ist nicht angeschlossen." };
+                        outcomes.push(Outcome { ok: false, from: entry.target, to: entry.source, copy: false, note: note.into() });
+                    }
                 }
             }
         }
