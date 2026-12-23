@@ -1,5 +1,13 @@
 # Neuerungen
 
+## 0.6.0
+- DocZilla fürs iPhone, ohne App Store: Der Mac stellt eine eigene Oberfläche im Heimnetz bereit, die sich als Symbol auf den Home-Bildschirm legen lässt. Anfangs ausgeschaltet, zu finden unter Einstellungen, iPhone
+- Belege scannen: Blatt erkennen, zuschneiden, geradeziehen und aufhellen, mehrere Seiten in ein PDF. Die Texterkennung läuft danach auf dem Mac
+- Fertige Scans und Fotos aus „Dateien“ oder der Mediathek an den Mac schicken, auch mehrere auf einmal. Ist der Mac nicht erreichbar, warten sie auf dem iPhone
+- Dokumente auf dem iPhone suchen und ansehen, auch Rechnungen, Fristen, Kategorien und Tags
+- Verschlüsselte Verbindung, Kopplung per QR-Code, Geräte jederzeit entfernbar
+- Behoben: Beim gleichzeitigen Einlesen und Bearbeiten konnte „database is locked“ erscheinen
+
 ## 0.5.1
 - Steht im Dateinamen nur ein Jahr, zum Beispiel „Quittung 2025“, ordnen Jahresfilter und Suche das Dokument diesem Jahr zu
 - Neue Fassungen werden erst nach der Veröffentlichung als Update angeboten, nicht schon nach dem Bauen

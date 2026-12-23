@@ -6,6 +6,7 @@ import { connectMail, disconnectMail, mailbox } from './mailbox.js';
 import { reviewSuggestions } from './suggest.js';
 import { taxExport } from './tax.js';
 import { deleteField, editField, FIELD_KINDS } from './facts.js';
+import { loadPhone, phoneSettings } from './phone.js';
 import { archiveOff, chooseArchive, setupArchive, showHistory } from './filing.js';
 
 export function settingsView() {
@@ -23,6 +24,7 @@ export function settingsView() {
     setting('Weiterer Ordner', 'DocZilla liest den Ordner samt Unterordnern und beobachtet Änderungen.', h('button.btn', { onclick: act.addSource }, 'Hinzufügen …')),
     setting('Apple Mail', !mailbox() ? 'Zeigt E-Mails mit Anhang oder Rechnung direkt aus deinem Postfach. DocZilla liest nur und ändert dort nichts.' : mailbox().offline ? 'macOS verweigert gerade den Zugriff auf das Postfach.' : `Verbunden, ${plural(S.data.counts.mail, 'E-Mail', 'E-Mails')} mit Anhang oder Rechnung. DocZilla liest nur.`,
       [mailbox()?.offline && h('button.btn.main', { onclick: connectMail }, 'Zugriff erlauben …'), ' ', mailbox() ? h('button.btn', { onclick: disconnectMail }, 'Trennen …') : h('button.btn', { onclick: connectMail }, 'Verbinden …')]),
+    ...phoneSettings(setting),
     h('h2', 'Zuordnen und auswerten'),
     setting('Vorschläge', 'DocZilla lernt aus deiner bisherigen Ordnung und schlägt Kategorie und Tags vor. Nur auf diesem Mac, übernommen wird nichts von selbst.', h('button.btn', { onclick: reviewSuggestions }, 'Durchsehen …')),
     setting('Steuerjahr', 'Erstellt eine Übersicht als PDF oder sichert alle Belege eines Jahres als ZIP. Rechnungen erkennt DocZilla in Dateien und E-Mails, nur auf diesem Mac.', h('button.btn', { onclick: taxExport }, 'Steuerjahr auswerten …')),
@@ -56,6 +58,8 @@ export function settingsView() {
     h('p.soft', { style: { 'max-width': '65ch' } }, 'DocZilla liest Originale nur. Verschoben wird eine Datei ausschließlich, wenn du sie auswählst und das Verschieben bestätigst. Regeln, Tags und Ordner bewegen nie etwas auf der Festplatte.')].filter(Boolean));
   draw();
   loadNotices();
+  loadPhone();
+  on('phone', () => form.isConnected && draw());
   on('data', () => form.isConnected && draw());
   on('update', () => form.isConnected && draw());
   if (!S.update) checkUpdate(true);

@@ -1,8 +1,8 @@
-//! Liefert Dateiinhalte an die Oberfläche. Adressiert wird nur über Datenbank-Kennungen, nie über Pfade.
+//! Liefert Dateiinhalte an die Oberfläche auf dem Mac und an gekoppelte iPhones. Adressiert wird nur über Datenbank-Kennungen, nie über Pfade.
 use doczilla_core::{kind, Engine};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use tauri::http::{header, Request, Response, StatusCode};
+use http::{header, Request, Response, StatusCode};
 
 const CHUNK: u64 = 4_000_000;
 

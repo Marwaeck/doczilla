@@ -8,8 +8,14 @@ pub fn recognize(_: &std::path::Path) -> Option<String> {
     None
 }
 
+/// Ecken eines Blattes auf einem Foto: links oben, rechts oben, rechts unten, links unten, je x und y von 0 bis 1.
+#[cfg(not(target_os = "macos"))]
+pub fn corners(_: &std::path::Path) -> Option<[f64; 8]> {
+    None
+}
+
 #[cfg(target_os = "macos")]
-pub use mac::recognize;
+pub use mac::{corners, recognize};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -19,7 +25,7 @@ mod mac {
     use objc2_core_graphics::{CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
         CGPDFBox, CGPDFDocument, CGPDFPage};
     use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
-    use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
+    use objc2_vision::{VNDetectDocumentSegmentationRequest, VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
     use std::path::Path;
 
     /// Mehr Seiten kosten Minuten und bringen für die Suche wenig.
@@ -54,6 +60,25 @@ mod mac {
             }));
         }
         Some(text.join("\n\n"))
+    }
+
+    pub fn corners(path: &Path) -> Option<[f64; 8]> {
+        autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+            // SAFETY: gültige Datei-URL, leeres Optionsverzeichnis
+            let handler = unsafe { VNImageRequestHandler::initWithURL_options(VNImageRequestHandler::alloc(), &url, &NSDictionary::new()) };
+            // SAFETY: Anfrage ohne eigene Einstellungen
+            let request = unsafe { VNDetectDocumentSegmentationRequest::new() };
+            let requests: Retained<NSArray<VNRequest>> = NSArray::from_slice(&[&***request]);
+            handler.performRequests_error(&requests).ok()?;
+            // SAFETY: nur Lesen der Ergebnisse nach dem Ende der Anfrage
+            unsafe {
+                let sheet = request.results()?.firstObject()?;
+                if sheet.confidence() < 0.6 { return None; }
+                // Vision zählt von unten, Bilder von oben.
+                Some([sheet.topLeft(), sheet.topRight(), sheet.bottomRight(), sheet.bottomLeft()].map(|point| [point.x, 1.0 - point.y]).concat().try_into().ok()?)
+            }
+        })
     }
 
     /// Zeichnet eine Seite schwarz auf weiß in ein Bild im Arbeitsspeicher.

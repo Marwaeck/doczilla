@@ -1,7 +1,7 @@
 //! Stellt aus Seiten vorhandener PDFs neue PDFs zusammen: zusammenfügen, trennen, drehen, ordnen.
 //! Die Quellen werden nur gelesen. Das Ergebnis entsteht immer als neue Datei.
 use anyhow::{bail, Context, Result};
-use lopdf::{dictionary, Dictionary, Document, Object, ObjectId};
+use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -176,6 +176,41 @@ fn assembled(sources: &[Document], pages: &[Page]) -> Result<Document> {
     result.trailer.set("Root", catalog);
     result.prune_objects();
     Ok(result)
+}
+
+/// Macht aus fertig zugeschnittenen JPEG-Bildern ein PDF, eine Seite je Bild. Die Bilder werden unverändert eingebettet.
+pub fn from_photos(photos: &[Vec<u8>]) -> Result<Vec<u8>> {
+    use image::ImageDecoder;
+    if photos.is_empty() { bail!("Es fehlt mindestens eine Seite."); }
+    let mut document = Document::with_version("1.5");
+    let tree = document.new_object_id();
+    let mut kids: Vec<Object> = Vec::new();
+    for photo in photos {
+        let decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(photo)).context("Eine Seite ist kein gültiges Bild.")?;
+        let (wide, high) = decoder.dimensions();
+        if wide.min(high) < 16 { bail!("Eine Seite ist zu klein."); }
+        let space = match decoder.original_color_type() {
+            image::ExtendedColorType::L8 => "DeviceGray",
+            image::ExtendedColorType::Rgb8 => "DeviceRGB",
+            _ => bail!("Eine Seite hat ein Farbformat, das DocZilla nicht einbetten kann."),
+        };
+        // Ungefähr DIN A4 wird genau DIN A4. Alles andere, etwa ein Kassenzettel, bekommt 200 Punkte je Zoll.
+        let ratio = f64::from(high) / f64::from(wide);
+        let near = |want: f64| (ratio / want - 1.0).abs() < 0.05;
+        let (width, height) = if near(842.0 / 595.0) { (595.0, 842.0) } else if near(595.0 / 842.0) { (842.0, 595.0) } else { (f64::from(wide) * 0.36, f64::from(high) * 0.36) };
+        let picture = document.add_object(Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => i64::from(wide), "Height" => i64::from(high),
+            "ColorSpace" => space, "BitsPerComponent" => 8, "Filter" => "DCTDecode" }, photo.clone()));
+        let content = document.add_object(Stream::new(dictionary! {}, format!("q {width:.2} 0 0 {height:.2} 0 0 cm /Bild Do Q").into_bytes()));
+        kids.push(document.add_object(dictionary! { "Type" => "Page", "Parent" => tree, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), Object::Real(width as f32), Object::Real(height as f32)],
+            "Resources" => dictionary! { "XObject" => dictionary! { "Bild" => picture } } }).into());
+    }
+    document.objects.insert(tree, dictionary! { "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids }.into());
+    let root = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    document.trailer.set("Root", root);
+    let mut data = Vec::new();
+    document.save_to(&mut data)?;
+    Ok(data)
 }
 
 /// Schreibt eine neue Datei. Vorhandene Dateien überschreibt DocZilla nie.

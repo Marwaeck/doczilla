@@ -333,3 +333,5 @@ label.planrow { cursor: default; } .dialog label.planrow input[type=checkbox] { 
 .sheetbox { height: 156px; display: grid; place-items: center; } .sheetbox canvas { box-shadow: 0 1px 4px rgba(0, 0, 0, .3); background: #fff; }
 .pagebar { display: flex; align-items: center; margin-top: 4px; font-size: 12px; } .pagebar .tool { width: 22px; height: 22px; }
 .dialog .pagenote { margin: 10px 0 0; color: var(--gold); } .dialog.pagesdialog .actions input { flex: 0 1 300px; width: auto; }
+.dialog.phonedialog { width: min(560px, 94vw); } .phonestep { min-height: 270px; } .phonestep ol { margin: 14px 0; padding-left: 20px; color: var(--text); } .phonestep li { margin: 7px 0; }
+.pairplace { display: grid; grid-template-columns: auto 1fr; gap: 20px; align-items: center; } .pairplace p { margin: 0 0 4px; } .pairplace strong { display: block; margin-bottom: 12px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; } .qr { width: 210px; height: 210px; } .paircode { font-size: 22px; letter-spacing: .06em; }

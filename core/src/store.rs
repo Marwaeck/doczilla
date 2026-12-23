@@ -93,8 +93,10 @@ UPDATE files SET billed = 0 WHERE indexed IN (1, 4);
 ";
 
 pub fn open(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path).with_context(|| format!("Datenbank {} lässt sich nicht öffnen", path.display()))?;
+    let mut db = Connection::open(path).with_context(|| format!("Datenbank {} lässt sich nicht öffnen", path.display()))?;
     db.busy_timeout(std::time::Duration::from_secs(20))?;
+    // Gleich zum Schreiben öffnen: Wer erst liest und dann schreibt, scheitert sonst sofort, wenn dazwischen jemand anderes schrieb
+    db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {

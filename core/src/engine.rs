@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 pub mod bills;
 pub mod binder;
+pub mod inbox;
 mod facts;
 mod filing;
 mod suggest;

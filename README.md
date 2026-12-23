@@ -4,6 +4,7 @@ Mac-App, die lokale Dateien an einem Ort zeigt und ordnet, ohne die Originale an
 
 - `core/`: Einlesen, Regeln, Suche, E-Mail-Anhänge, Vorschau, Datenbankprüfung. Selbsttests: `cargo test`
 - `ocr/`: Texterkennung mit dem Vision-Framework von macOS
+- `iphone/`: Server für die Oberfläche auf dem iPhone, sie liegt in `ui/iphone`. Zum Ausprobieren ohne Mac: `cargo run -p doczilla-iphone --example probe -- DATENORDNER PORT`
 - `app/`: Fenster, Menü, Dialoge, Dateiauslieferung an die Oberfläche
 - `ui/`: Oberfläche. `ui/vendor` enthält pdf.js, highlight.js, mammoth und die Codicons
 - `scripts/build-mac.sh`: baut `dist/DocZilla.app` (Rust und Command Line Tools genügen)
@@ -17,6 +18,13 @@ Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs
 Rechnungsdaten liest `core/src/invoice.rs` aus dem erfassten Text, `core/src/engine/bills.rs` speichert sie und berechnet die Erinnerungen, `core/src/overview.rs` schreibt das PDF. Mitteilungen plant `app/src/remind.rs`, bei `--data` nur mit gesetzter Variable `DOCZILLA_MITTEILUNGEN`.
 
 Absender und Datum aller übrigen Dokumente liest `core/src/letter.rs`. Eigene Angaben stehen in `file_meta` und gehen vor, die Rangfolge steht in `core/src/engine/facts.rs`, ebenso eigene Felder und Verknüpfungen. PDF-Seiten stellt `core/src/pages.rs` neu zusammen, geschrieben wird nur in Dateien, die es noch nicht gibt. Beim Zusammenstellen entfallen Lesezeichen und eingebettete Anhänge, beim reinen Drehen bleiben sie.
+
+## iPhone
+Der Zugang ist anfangs ausgeschaltet und nutzt Port 47820, bei `--data` Port 47821. Er nimmt nur Verbindungen aus privaten Netzen an, auch über ein VPN, und nur über HTTPS. Safari gibt Kamera und Offline-Betrieb nur bei vertrauenswürdigem Zertifikat frei. Deshalb stellt jeder Mac ein eigenes Zertifikat aus, das nur für seinen Namen und seine privaten Adressen gilt. Der Schlüssel der ausstellenden Stelle wird sofort verworfen.
+
+Koppeln geht mit einem Code, der zehn Minuten und für ein Gerät gilt und nach fünf Fehlversuchen verfällt. Vom Anmeldeschlüssel speichert der Mac nur die Prüfsumme. Ein gekoppeltes Gerät kann suchen, ansehen und neue Belege ablegen, sonst nichts. Pfade verlassen den Mac nicht. Neue Belege landen in `~/DocZilla-Eingang`.
+
+Safari und das Symbol auf dem Home-Bildschirm teilen sich keine Anmeldung. Nach dem Koppeln trägt die Adresse deshalb kurz einen zweiten Code, den das Symbol beim ersten Öffnen einlöst.
 
 ## Updates
 

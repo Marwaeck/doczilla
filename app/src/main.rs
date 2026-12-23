@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod files;
 mod remind;
 mod update;
 
@@ -8,6 +7,7 @@ use doczilla_core::engine::binder::PdfPart;
 use doczilla_core::pages::Page;
 use doczilla_core::scan::Reach;
 use doczilla_core::{extract, native, Engine};
+use doczilla_iphone::{files, Phone, Setup};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -309,6 +309,119 @@ async fn choose_update_dir(app: AppHandle, core: Core<'_>) -> Result<bool, Strin
     }).await
 }
 
+/// Name dieses Macs im Heimnetz, zum Beispiel macbook.local
+fn network_name() -> Option<String> {
+    let mut command = if cfg!(target_os = "macos") { let mut c = std::process::Command::new("/usr/sbin/scutil"); c.args(["--get", "LocalHostName"]); c } else { std::process::Command::new("hostname") };
+    let name = String::from_utf8(native::run(&mut command, Duration::from_secs(5))?).ok()?;
+    Some(name.trim()).filter(|name| !name.is_empty()).map(|name| format!("{name}.local"))
+}
+
+fn phone_setup(app: &AppHandle, core: &Arc<Engine>, helper: Option<PathBuf>, trial: bool) -> Setup {
+    let (assets, temp) = (app.clone(), core.dir.join("iphone"));
+    // Beim Ausprobieren mit eigener Datenbank bleibt auch der Eingang dort.
+    let inbox = match app.path().home_dir() { Ok(home) if !trial => home.join("DocZilla-Eingang"), _ => core.dir.with_file_name("DocZilla-Eingang") };
+    Setup {
+        dir: core.dir.join("iphone"), host: Box::new(network_name), port: if trial { doczilla_iphone::PORT + 1 } else { doczilla_iphone::PORT }, inbox,
+        assets: Box::new(move |path| assets.asset_resolver().get(path.to_string()).map(|asset| asset.bytes)),
+        corners: helper.filter(|_| doczilla_ocr::AVAILABLE).map(|helper| Box::new(move |photo: &[u8]| {
+            static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let path = temp.join(format!("foto-{}.jpg", NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            std::fs::write(&path, photo).ok()?;
+            let mut command = std::process::Command::new(&helper);
+            command.arg("--corners").arg(&path);
+            let found = native::run(&mut command, Duration::from_secs(8));
+            let _ = std::fs::remove_file(&path);
+            serde_json::from_slice(&found?).ok()
+        }) as doczilla_iphone::Corners),
+    }
+}
+
+type Mobile<'a> = State<'a, Arc<Phone>>;
+
+#[tauri::command]
+async fn phone_status(phone: Mobile<'_>) -> Result<Value, String> {
+    let phone = phone.inner().clone();
+    background(move || Ok(phone.status())).await
+}
+
+/// Öffnet oder schließt den Zugang fürs iPhone und merkt sich das für den nächsten Start.
+#[tauri::command]
+async fn phone_on(phone: Mobile<'_>, core: Core<'_>, on: bool) -> Result<(), String> {
+    let (phone, core) = (phone.inner().clone(), core.inner().clone());
+    background(move || {
+        if on { core.open_inbox(&phone.inbox())?; phone.start()?; } else { phone.stop(); }
+        core.call("setting", &json!({"key": "iphone", "value": on}))?;
+        Ok(())
+    }).await
+}
+
+#[tauri::command]
+async fn phone_pair(phone: Mobile<'_>) -> Result<Value, String> {
+    let phone = phone.inner().clone();
+    background(move || phone.pair()).await
+}
+
+#[tauri::command]
+fn phone_pair_end(phone: Mobile<'_>) { phone.end_pairing(); }
+
+#[tauri::command]
+async fn phone_remove(phone: Mobile<'_>, id: i64) -> Result<(), String> {
+    let phone = phone.inner().clone();
+    background(move || phone.remove(id)).await
+}
+
+#[tauri::command]
+async fn phone_renew(phone: Mobile<'_>) -> Result<(), String> {
+    let phone = phone.inner().clone();
+    background(move || phone.renew()).await
+}
+
+/// Reicht das Profil mit dem Zertifikat weiter: per AirDrop oder, falls das nicht geht, über den Finder.
+#[tauri::command]
+async fn phone_profile(app: AppHandle, phone: Mobile<'_>, airdrop: bool) -> Result<(), String> {
+    let phone = phone.inner().clone();
+    let path = background(move || phone.profile()).await?;
+    #[cfg(target_os = "macos")]
+    if airdrop {
+        let (send, sent) = std::sync::mpsc::channel();
+        let file = path.clone();
+        app.run_on_main_thread(move || { let _ = send.send(share(&file)); }).map_err(|e| e.to_string())?;
+        if background(move || Ok(sent.recv_timeout(Duration::from_secs(5)).unwrap_or(false))).await? { return Ok(()); }
+    }
+    let _ = airdrop;
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+/// Öffnet das AirDrop-Fenster von macOS mit dieser Datei.
+#[cfg(target_os = "macos")]
+fn share(path: &Path) -> bool {
+    use objc2_app_kit::{NSSharingService, NSSharingServiceNameSendViaAirDrop};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let Some(path) = path.to_str() else { return false };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    // SAFETY: läuft auf dem Haupt-Thread, die Liste enthält nur eine Datei-URL.
+    unsafe {
+        let items = NSArray::from_slice(&[url.as_ref() as &objc2::runtime::AnyObject]);
+        match NSSharingService::sharingServiceNamed(NSSharingServiceNameSendViaAirDrop) {
+            Some(service) if service.canPerformWithItems(Some(&items)) => { service.performWithItems(&items); true }
+            _ => false,
+        }
+    }
+}
+
+/// Ordner, in dem Belege vom iPhone landen
+#[tauri::command]
+async fn choose_phone_inbox(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let Some(path) = app.dialog().file().set_title("Ordner für Belege vom iPhone").blocking_pick_folder() else { return Ok(false) };
+        let path = path.into_path()?;
+        core.open_inbox(&path)?;
+        core.call("setting", &json!({"key": "iphone_inbox", "value": path}))?;
+        Ok(true)
+    }).await
+}
+
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(app, id, text, true, keys);
     let line = || PredefinedMenuItem::separator(app);
@@ -391,6 +504,10 @@ fn main() {
         if let Some(text) = args.get(2).and_then(|path| doczilla_ocr::recognize(Path::new(path))) { print!("{text}"); }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "--corners") {
+        if let Some(points) = args.get(2).and_then(|path| doczilla_ocr::corners(Path::new(path))) { print!("{}", json!(points)); }
+        return;
+    }
     // "--data ORDNER" startet mit eigener Datenbank, z. B. zum Ausprobieren.
     let data = args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)).map(PathBuf::from);
 
@@ -413,7 +530,7 @@ fn main() {
             let core = context.app_handle().try_state::<Arc<Engine>>().map(|core| core.inner().clone());
             std::thread::spawn(move || responder.respond(files::serve(core.as_deref(), &request)));
         })
-        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export, tax_pdf, pdf_save, remind_status, remind_test, open_notification_settings, clicked_reminder])
+        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export, tax_pdf, pdf_save, phone_status, phone_on, phone_pair, phone_pair_end, phone_remove, phone_renew, phone_profile, choose_phone_inbox, remind_status, remind_test, open_notification_settings, clicked_reminder])
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };
@@ -423,6 +540,7 @@ fn main() {
                 command.arg("--ocr").arg(path);
                 native::run(&mut command, Duration::from_secs(300)).map(|data| String::from_utf8_lossy(&data).into_owned())
             }) as extract::Ocr);
+            let finder = helper.clone();
             let (changed, changes) = std::sync::mpsc::channel();
             let core = Engine::open(&dir, helper, ocr, Box::new(move |event, value| {
                 if event == "changed" { let _ = changed.send(()); }
@@ -430,6 +548,8 @@ fn main() {
             }))
                 .map_err(|error| format!("{error:#}"))?;
             app.manage(core.clone());
+            let phone = Phone::new(core.clone(), phone_setup(app.handle(), &core, finder, data.is_some())).map_err(|error| format!("{error:#}"))?;
+            app.manage(phone.clone());
             let reminders = remind::available(data.is_some());
             app.manage(Reminders(reminders));
             if reminders {
@@ -456,6 +576,10 @@ fn main() {
             window.build()?;
             tray(app.handle(), core.setting("menubar") != Some(json!(false)))?;
             core.start();
+            if core.setting("iphone") == Some(json!(true)) {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || if let Err(error) = phone.start() { let _ = handle.emit("error", format!("{error:#}")); });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
