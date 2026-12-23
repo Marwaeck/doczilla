@@ -20,7 +20,7 @@ Absender und Datum aller übrigen Dokumente liest `core/src/letter.rs`. Eigene A
 
 ## Updates
 
-`scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/updates` ab (änderbar über `DOCZILLA_UPDATES`). `scripts/veroeffentlichen.sh` stellt dieselben zwei Dateien als Release auf GitHub bereit. Die App sucht in beiden Quellen nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`).
+`scripts/build-mac.sh` legt jede Fassung als Archiv samt `aktuell.json` in `dist/bereit` ab (änderbar über `DOCZILLA_BEREIT`). Erst `scripts/veroeffentlichen.sh` stellt dieselben zwei Dateien als Release auf GitHub bereit und kopiert sie nach `dist/updates` (`DOCZILLA_UPDATES`). Die App sucht in beiden Quellen nach einer höheren Versionsnummer, prüft Prüfsumme, Kennung, Version und Signatur, sichert die Datenbank und tauscht das Paket in einem Schritt aus (`app/src/update.rs`).
 
 Neue Version: Nummer in `app/tauri.conf.json` erhöhen und `NEUERUNGEN.md` ergänzen.
 

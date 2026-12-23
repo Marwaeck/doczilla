@@ -31,6 +31,7 @@ pub(super) fn letters(db: &Connection) -> Result<HashMap<i64, letter::Letter>> {
 }
 
 /// Legt Absender und Datum fest: eigene Angabe vor Rechnung oder E-Mail, dann Text, Dateiname und zuletzt das Datum der Datei.
+/// Steht im Namen nur ein Jahr, gilt sein erster Tag, angezeigt wird nur das Jahr.
 pub(super) fn settle(file: &mut File, own: Option<&Manual>, found: letter::Letter, dated: Option<i64>) {
     let (sender, day) = own.map_or((None, None), |own| (own.sender.clone(), own.day.clone()));
     let letter::Letter { sender: read_sender, day: read_day } = found;
@@ -51,12 +52,16 @@ pub(super) fn settle(file: &mut File, own: Option<&Manual>, found: letter::Lette
     let billed = file.invoice.as_ref().and_then(|bill| bill.date.clone());
     let sent = dated.filter(|_| mail).map(letter::day_of);
     let named = || letter::day_in_name(&file.name).filter(|_| !mail);
+    let changed = letter::day_of(file.modified);
+    // Stammt die Datei aus demselben Jahr, ist ihr eigenes Datum genauer.
+    let year = || letter::year_in_name(&file.name).map(|year| format!("{year}-01-01")).filter(|day| !mail && day[..4] != changed[..4.min(changed.len())]);
     (file.day, file.day_from) = if let Some(day) = day { (day, "manual") }
         else if let Some(day) = sent { (day, "mail") }
         else if let Some(day) = billed { (day, "invoice") }
         else if let Some(day) = read_day { (day, "text") }
         else if let Some(day) = named() { (day, "name") }
-        else { (letter::day_of(file.modified), "file") };
+        else if let Some(day) = year() { (day, "year") }
+        else { (changed, "file") };
 }
 
 /// Prüft einen Wert und bringt ihn in eine Form, die sich vergleichen lässt. None heißt: Feld leeren.

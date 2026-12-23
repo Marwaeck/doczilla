@@ -100,6 +100,14 @@ fn absender_und_datum_fuer_alle() {
 
     assert_eq!((lab.rule("from", "contains", "krankenkasse"), lab.rule("sender", "contains", "krankenkasse")), (3, 0));
     assert_eq!((lab.rule("day", "year", "2025"), lab.rule("day", "from", "2025-03-03"), lab.rule("day", "until", "2024-12-31"), lab.rule("day", "within", "5")), (3, 7, 2, 4));
+
+    // Nur ein Jahr im Namen: Es zählt für Filter und Suche, erfunden wird kein Tag.
+    std::fs::write(lab.docs.join("Quittung 2021.txt"), "Danke für den Einkauf").unwrap();
+    lab.call("scan", json!({}));
+    lab.settle();
+    assert_eq!(facts("Quittung 2021.txt"), want("", "2021", "year"));
+    assert_eq!(lab.text("jahr:2021"), ["Quittung 2021.txt"]);
+    assert_eq!(lab.names(json!({"day_from": "2021-01-01", "day_to": "2021-12-31"})), ["Quittung 2021.txt"]);
 }
 
 #[test]

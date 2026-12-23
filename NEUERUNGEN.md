@@ -1,5 +1,9 @@
 # Neuerungen
 
+## 0.5.1
+- Steht im Dateinamen nur ein Jahr, zum Beispiel „Quittung 2025“, ordnen Jahresfilter und Suche das Dokument diesem Jahr zu
+- Neue Fassungen werden erst nach der Veröffentlichung als Update angeboten, nicht schon nach dem Bauen
+
 ## 0.5.0
 - Absender und Dokumentdatum für alle Dokumente, erkannt aus Text, E-Mail oder Dateiname und von Hand änderbar. Neue Filter „Absender“ und „Jahr“, Suche mit `absender:krankenkasse jahr:2025`
 - Eigene Felder wie Vertragsnummer oder Garantie bis, auch in Suche, Sortierung, Regeln und CSV-Export

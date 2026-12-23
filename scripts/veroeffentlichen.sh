@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO="${DOCZILLA_REPO:-Marwaeck/doczilla}"
-DIR="${DOCZILLA_UPDATES:-$PWD/dist/updates}"
+DIR="${DOCZILLA_BEREIT:-$PWD/dist/bereit}"
+LOCAL="${DOCZILLA_UPDATES:-$PWD/dist/updates}"
 VERSION=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' app/tauri.conf.json)
 FILE="$DIR/DocZilla-$VERSION.tar.gz"
 
@@ -20,4 +21,10 @@ awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' NEUERUNGEN.md > "
 gh release create "v$VERSION" "$FILE" "$DIR/aktuell.json" --repo "$REPO" --target "$COMMIT" --title "DocZilla $VERSION" --notes-file "$DIR/.neuerungen.md" --draft
 gh release edit "v$VERSION" --repo "$REPO" --draft=false --latest
 rm -f "$DIR/.neuerungen.md"
+
+# Jetzt auch auf diesem Mac anbieten. Die Beschreibung kommt zuletzt, damit die App nie ein halbes Update sieht.
+mkdir -p "$LOCAL"
+cp "$FILE" "$LOCAL/"
+cp "$DIR/aktuell.json" "$LOCAL/.aktuell.neu"
+mv "$LOCAL/.aktuell.neu" "$LOCAL/aktuell.json"
 echo "DocZilla $VERSION ist auf GitHub bereit."

@@ -5,7 +5,7 @@ import * as act from './actions.js';
 import { openTab } from './editor.js';
 
 export const FIELD_KINDS = { text: ['Text', 'symbol-field'], date: ['Datum', 'calendar'], number: ['Zahl', 'symbol-field'], money: ['Betrag in Euro', 'credit-card'] };
-const ORIGIN = { manual: 'Von dir eingetragen', mail: 'Datum der E-Mail', invoice: 'Rechnungsdatum', text: 'Im Dokument gefunden', name: 'Aus dem Dateinamen', file: 'Kein Datum gefunden, gezeigt wird das der Datei' };
+const ORIGIN = { manual: 'Von dir eingetragen', mail: 'Datum der E-Mail', invoice: 'Rechnungsdatum', text: 'Im Dokument gefunden', name: 'Aus dem Dateinamen', year: 'Im Dateinamen steht nur das Jahr', file: 'Kein Datum gefunden, gezeigt wird das der Datei' };
 
 /** Gespeicherter Wert so, wie man ihn liest */
 export function showValue(field, value) {
@@ -102,7 +102,7 @@ function inline(place, { value, type, label, hint, save }) {
 
 export function documentBlock(item) {
   const ids = [item.id];
-  const day = h('button.value', { title: ORIGIN[item.day_from], onclick: () => inline(day, { value: item.day, type: 'date', label: 'Datum', save: (value) => act.assign(ids, { day: value || null }, value ? `Datum ${isoDay(value)}` : 'Datum automatisch') }) },
+  const day = h('button.value', { title: ORIGIN[item.day_from], onclick: () => inline(day, { value: item.day_from === 'year' ? '' : item.day, type: 'date', label: 'Datum', save: (value) => act.assign(ids, { day: value || null }, value ? `Datum ${isoDay(value)}` : 'Datum automatisch') }) },
     isoDay(item.day), item.day_from === 'file' && h('small.faint', ' Dateidatum'));
   return h('div.prop.facts', h('dl', h('dt', 'Absender'), h('dd', h('button.value' + (item.sender ? '' : '.faint'), { title: 'Absender ändern', onclick: () => pickSender([item]) }, item.sender || 'nicht erkannt'), item.sender && tool('list-filter', `Alles von „${item.sender}“ zeigen`, () => showSender(item.sender))),
     h('dt', 'Datum'), h('dd', day, item.day_from === 'manual' && tool('wand', 'Datum wieder automatisch erkennen', () => act.assign(ids, { day: null }, 'Datum automatisch')))));

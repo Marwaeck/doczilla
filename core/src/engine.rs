@@ -845,7 +845,7 @@ impl Engine {
         value["day_from"] = json!(item.file.day_from);
         value["sender_from"] = json!(item.file.sender_from);
         value["linked"] = json!(item.linked.iter().filter_map(|id| shot.get(*id).ok()).map(|other| json!({"id": other.file.id, "name": other.file.name, "kind": other.file.kind,
-            "category": other.category, "day": other.file.day, "missing": other.file.missing})).collect::<Vec<_>>());
+            "category": other.category, "day": other.file.shown_day(), "missing": other.file.missing})).collect::<Vec<_>>());
         value["misfit"] = json!(item.misfit);
         value["invoice_manual"] = json!(db.query_row("SELECT manual FROM invoices WHERE file=?1", [id], |r| r.get::<_, bool>(0)).optional()?.unwrap_or(false));
         let mail: Option<i64> = db.query_row("SELECT mail FROM links WHERE file=?1", [id], |r| r.get(0)).optional()?;
@@ -1169,7 +1169,7 @@ impl Engine {
                 quote(item.category.and_then(|id| shot.targets.categories.get(&id)).map_or("", String::as_str)),
                 quote(&join(&item.tags, &shot.targets.tags)), quote(&join(&item.folders, &shot.folder_names)),
                 item.file.size.to_string(), day(item.file.modified), quote(item.due.as_deref().unwrap_or("")), quote(&item.note),
-                quote(item.file.sender.as_deref().unwrap_or("")), bills::german(&item.file.day)].into_iter().chain(bills::cells(item.file.invoice.as_ref()).into_iter().skip(1))
+                quote(item.file.sender.as_deref().unwrap_or("")), bills::german(item.file.shown_day())].into_iter().chain(bills::cells(item.file.invoice.as_ref()).into_iter().skip(1))
                 .chain(fields.iter().map(|(id, field)| match (item.file.fields.get(id), field.kind.as_str()) {
                     (None, _) => String::new(),
                     (Some(day), "date") => bills::german(day),
@@ -1207,7 +1207,7 @@ fn summary(item: &Item) -> Value {
     json!({"id": item.file.id, "name": item.file.name, "dir": parent_dir(&item.file.path), "path": item.file.path, "mailbox": item.file.mailbox, "ext": item.file.ext, "kind": item.file.kind,
         "size": item.file.size, "modified": item.file.modified, "category": item.category, "tags": item.tags, "folders": item.folders,
         "favorite": item.favorite, "due": item.due, "due_done": item.due_done, "missing": item.file.missing, "cloud": item.file.cloud,
-        "invoice": item.file.invoice, "sender": item.file.sender, "day": item.file.day, "fields": item.file.fields, "links": item.linked.len(), "propose": item.propose, "has_note": !item.note.is_empty(), "attachment_count": item.file.attachments})
+        "invoice": item.file.invoice, "sender": item.file.sender, "day": item.file.shown_day(), "fields": item.file.fields, "links": item.linked.len(), "propose": item.propose, "has_note": !item.note.is_empty(), "attachment_count": item.file.attachments})
 }
 
 /// Bildchen aus Signaturen und Prüfdaten, die niemand als Anhang sucht

@@ -65,6 +65,11 @@ pub struct File {
     pub fields: BTreeMap<i64, String>,
 }
 
+impl File {
+    /// Datum zum Anzeigen: Ist nur das Jahr bekannt, steht auch nur das Jahr da.
+    pub fn shown_day(&self) -> &str { if self.day_from == "year" { &self.day[..4] } else { &self.day } }
+}
+
 /// Was der Nutzer selbst festgelegt hat. Geht jeder Regel vor.
 #[derive(Debug, Clone, Default)]
 pub struct Manual {

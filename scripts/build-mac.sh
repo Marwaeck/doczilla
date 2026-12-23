@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Neue Versionsnummer: app/tauri.conf.json und NEUERUNGEN.md
 VERSION="${DOCZILLA_VERSION:-$(sed -n 's/.*"version": "\(.*\)".*/\1/p' app/tauri.conf.json)}"
-# Hier sucht die App nach neuen Fassungen, und hier legt dieses Skript sie ab.
+# Hier sucht die App nach neuen Fassungen. Gefüllt wird der Ordner erst von scripts/veroeffentlichen.sh.
 export DOCZILLA_UPDATES="${DOCZILLA_UPDATES:-$PWD/dist/updates}"
 # Aus den Releases dieses Repositories holen auch andere Macs ihre Updates. Leer: nur der Ordner.
 export DOCZILLA_REPO="${DOCZILLA_REPO-Marwaeck/doczilla}"
@@ -42,12 +42,13 @@ PLIST
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
-# Update bereitstellen. Die Beschreibung kommt zuletzt, damit die App nie ein halbes Update sieht.
-mkdir -p "$DOCZILLA_UPDATES"
+# Update vorbereiten. Installierte Apps sehen es erst nach der Veröffentlichung.
+READY="${DOCZILLA_BEREIT:-$PWD/dist/bereit}"
+mkdir -p "$READY"
 FILE="DocZilla-$VERSION.tar.gz"
-COPYFILE_DISABLE=1 tar -czf "$DOCZILLA_UPDATES/$FILE" -C dist DocZilla.app
-SUM=$(shasum -a 256 "$DOCZILLA_UPDATES/$FILE" | cut -d' ' -f1)
+COPYFILE_DISABLE=1 tar -czf "$READY/$FILE" -C dist DocZilla.app
+SUM=$(shasum -a 256 "$READY/$FILE" | cut -d' ' -f1)
 NOTES=$(awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on && NF {gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $0}' NEUERUNGEN.md)
-printf '{"version":"%s","file":"%s","sha256":"%s","notes":"%s"}\n' "$VERSION" "$FILE" "$SUM" "$NOTES" > "$DOCZILLA_UPDATES/.aktuell.neu"
-mv "$DOCZILLA_UPDATES/.aktuell.neu" "$DOCZILLA_UPDATES/aktuell.json"
-echo "Fertig: $APP, Version $VERSION. Update liegt in $DOCZILLA_UPDATES"
+printf '{"version":"%s","file":"%s","sha256":"%s","notes":"%s"}\n' "$VERSION" "$FILE" "$SUM" "$NOTES" > "$READY/.aktuell.neu"
+mv "$READY/.aktuell.neu" "$READY/aktuell.json"
+echo "Fertig: $APP, Version $VERSION. Noch nicht veröffentlicht, das Update wartet in $READY"

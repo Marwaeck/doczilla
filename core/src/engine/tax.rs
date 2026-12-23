@@ -7,16 +7,10 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 /// Jahr eines Belegs und woher es stammt: eigene Angabe, Dateiname, Rechnungsdatum, dann das Datum des Dokuments oder der Datei.
 fn receipt_year(item: &Item) -> (i32, &'static str) {
-    let latest = year_of(now_ms()) + 1;
-    let named = item.file.name.split(|c: char| !c.is_ascii_digit()).filter_map(|digits| match digits.len() {
-        4 => digits.parse().ok(),
-        8 => digits[..4].parse().ok().filter(|year| (2000..=latest).contains(year)).or_else(|| digits[4..].parse().ok()), // 20261031 oder 31102026
-        _ => None,
-    }).find(|year: &i32| (2000..=latest).contains(year));
     let known = || item.file.day.get(..4)?.parse().ok();
     if let Some(year) = known().filter(|_| item.file.day_from == "manual") { return (year, "text"); }
     let billed = || item.file.invoice.as_ref()?.date.as_ref()?.get(..4)?.parse().ok();
-    match named { Some(year) => (year, "name"), None => match billed() {
+    match letter::year_in_name(&item.file.name) { Some(year) => (year, "name"), None => match billed() {
         Some(year) => (year, "invoice"),
         None => (known().unwrap_or_else(|| year_of(item.file.modified)), if ["mail", "file"].contains(&item.file.day_from) { "file" } else { "text" }),
     } }
@@ -162,7 +156,7 @@ impl Engine {
 }
 
 fn receipt_day(item: &Item) -> String {
-    item.file.invoice.as_ref().and_then(|bill| bill.date.clone()).unwrap_or_else(|| item.file.day.clone())
+    item.file.invoice.as_ref().and_then(|bill| bill.date.clone()).unwrap_or_else(|| item.file.shown_day().to_string())
 }
 
 /// Summe je Währung

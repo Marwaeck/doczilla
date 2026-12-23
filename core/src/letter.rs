@@ -94,6 +94,21 @@ pub fn day_in_name(name: &str) -> Option<String> {
     }).filter_map(|found| compact(found.as_str()))).find(|day| *day <= latest).map(|day| day.to_string())
 }
 
+pattern!(YEAR, r"\d+");
+pattern!(COUNTER, r"(?i)(\b(img|dsc|dscn|dscf|pxl|mvi|gopr|nr|no|nummer|raum|zimmer)[\s.:#-]*|#)$");
+
+/// Jahr im Dateinamen: „Quittung 2025“ oder als Teil von 20250312. Bildzähler wie IMG_2019 zählen nicht.
+pub fn year_in_name(name: &str) -> Option<i32> {
+    let latest = chrono::Local::now().year() + 1;
+    let fits = |digits: &str| digits.parse().ok().filter(|year: &i32| (2000..=latest).contains(year));
+    let plain = name.replace('_', " ");
+    YEAR.find_iter(&plain).filter(|found| !COUNTER.is_match(&plain[..found.start()])).find_map(|found| match found.as_str() {
+        digits if digits.len() == 4 => fits(digits),
+        digits if digits.len() == 8 => fits(&digits[..4]).or_else(|| fits(&digits[4..])), // 20261031 oder 31102026
+        _ => None,
+    })
+}
+
 /// Tag in Ortszeit
 pub fn day_of(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default()
@@ -157,6 +172,8 @@ mod tests {
         assert_eq!(day_in_name("Scan_20250312_0001.pdf").as_deref(), Some("2025-03-12"));
         assert_eq!(day_in_name("Brief 12.03.2025.pdf").as_deref(), Some("2025-03-12"));
         assert_eq!(day_in_name("Kundennummer 9912345678.pdf"), None);
+        for (name, year) in [("Quittung 2025.txt", Some(2025)), ("Steuer_2024_final.pdf", Some(2024)), ("Scan 31102023.pdf", Some(2023)), ("IMG_2019.jpg", None), ("DSC2019.jpg", None),
+            ("Rechnung Nr. 2012.pdf", None), ("Plan 1999.pdf", None), ("Konto 120255.pdf", None)] { assert_eq!(year_in_name(name), year, "{name}"); }
         let both = |from: &str, to: &str| Some((from.to_string(), to.to_string()));
         assert_eq!(span("2025"), both("2025-01-01", "2025-12-31"));
         assert_eq!(span("02.2024"), both("2024-02-01", "2024-02-29"));
