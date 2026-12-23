@@ -48,7 +48,7 @@ pattern!(WHOLE, r"(?i)brutto|inkl|incl|einschl|enthalten");
 pattern!(DATED, r"(?i)rechnungsdatum|belegdatum|invoice date|date of issue|ausstellungsdatum|ausgestellt am|rechnung vom|issued on");
 pattern!(PLAIN_DATE, r"(?i)\b(datum|date|vom|den)\b");
 pattern!(PAYABLE, r"(?i)zahlbar (bis|zum)|f[äa]llig(keit)?( ist)?( am| zum|sdatum|keitsdatum)?\b|bis (sp[äa]testens )?(zum )?|due (date|by|on)|zahlungsziel");
-pattern!(PAYABLE_ONLY, r"(?i)zahlbar|f[äa]llig|zahlungsziel|due date|due by|due on|[üu]berweis");
+pattern!(PAYABLE_ONLY, r"(?i)zahlbar|f[äa]llig|zahlungsziel|due date|due by|due on|[üu]berweis|zahlen\b.{0,40}\bbis\b");
 pattern!(DATE, r"(?i)\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})\b|\b(\d{1,2})\.?\s+([a-zäé]{3,9})\.?,?\s+(\d{4})\b|\b([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b");
 pattern!(COMPANY, r"\b(GmbH|gGmbH|mbH|AG|UG|KG|KGaA|OHG|GbR|SE|eG|e\.\s?K\.|e\.\s?V\.|AöR|Ltd\.?|Limited|Inc\.?|LLC|B\.V\.|S\.[àa] ?r\.l\.|S\.A\.|SARL|Stadtwerke)(\W|$)");
 
@@ -115,6 +115,24 @@ fn date_after(lines: &[&str], label: &Regex) -> Option<NaiveDate> {
         let near: String = line[at.start()..].chars().take(70).collect();
         dates(&near).first().copied().or_else(|| dates(lines[index + 1..].iter().find(|next| !next.trim().is_empty())?).first().copied())
     })
+}
+
+/// Der Text ohne Zahlungsfristen. Sie sollen nie als Rechnungsdatum gelten.
+fn without_deadlines(lines: &[&str]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::with_capacity(lines.len());
+    let mut skip = false;
+    for line in lines {
+        // Steht die Beschriftung allein, folgt ihr Datum in der nächsten Zeile.
+        if skip && !line.trim().is_empty() { skip = false; if !DATED.is_match(line) { kept.push(String::new()); continue; } }
+        match PAYABLE_ONLY.find(line) {
+            Some(label) => {
+                skip = line[..label.start()].trim().is_empty() && dates(line).is_empty();
+                kept.push(line[..label.start()].to_string());
+            }
+            None => kept.push(line.to_string()),
+        }
+    }
+    kept
 }
 
 fn number(text: &str, lines: &[&str]) -> Option<String> {
@@ -214,7 +232,9 @@ pub fn read(source: &Source, text: &str) -> Option<Invoice> {
     let sure = match (&sum, &number) { (Some((_, currency)), number) => number.is_some() || currency.is_some(), (None, Some(_)) => named || TITLE.is_match(head), _ => false };
     if !sure { return None; }
     let euro = || text.contains('€') || text.contains("EUR") || text.contains("Euro");
-    let date = date_after(&lines, &DATED).or_else(|| date_after(&lines, &PLAIN_DATE)).or_else(|| dates(head).first().copied())
+    let rest = without_deadlines(&lines);
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let date = date_after(&lines, &DATED).or_else(|| date_after(&rest, &PLAIN_DATE)).or_else(|| dates(&rest.join("\n").chars().take(6_000).collect::<String>()).first().copied())
         .filter(|date| *date <= chrono::Local::now().date_naive() + chrono::Days::new(62));
     let payable = lines.iter().enumerate().filter(|(_, line)| PAYABLE_ONLY.is_match(line)).find_map(|(index, line)| {
         let at = PAYABLE.find(line)?;
@@ -270,6 +290,16 @@ mod tests {
         assert_eq!((found.sender, found.cents, found.date), (some("Musikdienst"), Some(999), some("2026-12-03")));
         let host = read(&Source { from: Some("service@rechnung.strom.example"), ..source }, "Rechnungsnummer 12345\nSumme 5,00 EUR").unwrap();
         assert_eq!(host.sender, some("strom.example"));
+    }
+
+    #[test]
+    fn zahlungsfrist_ist_kein_rechnungsdatum() {
+        for deadline in ["Zu zahlen bis 14.01.2027", "Zahlbar bis zum 14.01.2027 ohne Abzug", "Fällig am\n14.01.2027", "Bitte zahlen Sie den Betrag bis zum 14.01.2027.", "Due date: January 14, 2027"] {
+            let found = pdf(&format!("Rechnungsnummer: 12\nRechnungsbetrag 50,00 EUR\n{deadline}")).unwrap();
+            assert_eq!((found.date, found.payable), (None, some("2027-01-14")), "{deadline}");
+            let found = pdf(&format!("{deadline}\nMusterstadt, den 20.12.2026\nRechnungsnummer: 12\nRechnungsbetrag 50,00 EUR")).unwrap();
+            assert_eq!((found.date, found.payable), (some("2026-12-20"), some("2027-01-14")), "{deadline}");
+        }
     }
 
     #[test]
