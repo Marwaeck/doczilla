@@ -1,4 +1,4 @@
-import { $, color, day, dueText, h, icon, KINDS, menu, number, plural, quickPick, size, tool, typeIcon } from './dom.js';
+import { $, color, day, dueText, h, icon, isoDay, KINDS, menu, money, number, plural, quickPick, size, tool, typeIcon } from './dom.js';
 import { api, byId, categoryColor, fire, layout, on, S, saveLayout, shell, url } from './store.js';
 import * as act from './actions.js';
 import { openTab } from './editor.js';
@@ -10,6 +10,7 @@ import { taxExport } from './tax.js';
 const PAGE = 100;
 let rows = new Map(); // Position -> Zeile
 let wanted = new Set();
+let sums = {};
 let total = 0, bytes = 0, turn = 0, cursor = -1, anchor = -1;
 let box, canvas;
 
@@ -18,7 +19,7 @@ const deep = () => S.query.text.trim().length > 0;
 const heightOf = () => (deep() ? 48 : 28);
 
 export function title() {
-  const q = S.query, names = { all: 'Alle Dateien', recent: 'Zuletzt geändert', favorites: 'Favoriten', due: 'Fristen', unsorted: 'Nicht zugeordnet', mail: 'Apple Mail', missing: 'Fehlende Dateien', duplicates: 'Dubletten' };
+  const q = S.query, names = { all: 'Alle Dateien', recent: 'Zuletzt geändert', favorites: 'Favoriten', due: 'Fristen', invoices: 'Rechnungen', filing: 'Vorschläge zur Ablage', unsorted: 'Nicht zugeordnet', mail: 'Apple Mail', missing: 'Fehlende Dateien', duplicates: 'Dubletten' };
   if (names[q.scope]) return names[q.scope];
   if (q.scope === 'folder') return act.folderPath(byId('folders', q.id)).join(' / ') || 'Ordner';
   return byId({ category: 'categories', tag: 'tags', source: 'sources', rule: 'rules' }[q.scope], q.id)?.name || 'Dateien';
@@ -32,7 +33,7 @@ export async function load(keep = false) {
   const first = keep && box ? Math.floor(box.scrollTop / heightOf()) : 0;
   rows = new Map(result.rows.map((r, i) => [i, r]));
   wanted = new Set([0]);
-  ({ total, bytes } = result);
+  ({ total, bytes, sums } = result);
   if (!keep) { cursor = anchor = -1; }
   drawHead();
   if (!keep && box) box.scrollTop = 0;
@@ -51,6 +52,8 @@ async function need(from, to) {
   if (jobs.length) { await Promise.all(jobs); return true; }
 }
 
+const bills = () => S.query.scope === 'invoices';
+const BILL_COLS = [['name', 'Name', ''], ['sender', 'Absender', 'c-cat'], ['category', 'Kategorie', 'c-tags'], ['amount', 'Betrag', 'c-date.sum'], ['billed', 'Datum', 'c-size']];
 const COLS = [['name', 'Name', ''], ['category', 'Kategorie', 'c-cat'], [null, 'Tags', 'c-tags'], ['modified', 'Geändert', 'c-date'], ['size', 'Größe', 'c-size']];
 
 export function drawHead() {
@@ -61,8 +64,10 @@ export function drawHead() {
   const names = (list, source) => q[list].map((id) => byId(source, id)?.name).filter(Boolean).join(', ');
   const head = [h('div.listhead', h('h1.cut', title()), h('span.count.num', number(total)), h('span.grow'),
     q.scope === 'unsorted' && total ? h('button.btn.slim', { onclick: reviewSuggestions }, 'Vorschläge') : null,
+    bills() && total ? h('button.btn.slim', { onclick: taxExport }, 'Steuerjahr auswerten …') : null,
+    q.scope === 'filing' && total ? h('button.btn.slim', { onclick: async () => fileAway((await api('lookup', { query: q, limit: 200 }))) }, 'Alle ablegen …') : null,
     q.scope === 'duplicates' ? null : tool(q.desc ? 'arrow-down' : 'arrow-up', 'Reihenfolge umkehren', () => { q.desc = !q.desc; fire('query'); }),
-    tool('list-ordered', 'Sortieren nach …', (e) => menu(e, [['name', 'Name'], ['modified', 'Geändert'], ['created', 'Erstellt'], ['size', 'Größe'], ['kind', 'Art'], ['category', 'Kategorie'], ['path', 'Speicherort'], ['due', 'Frist']].map(([key, text]) => ({ icon: q.sort === key ? 'check' : 'blank', text, run: () => { q.sort = key; fire('query'); } })))),
+    tool('list-ordered', 'Sortieren nach …', (e) => menu(e, [['name', 'Name'], ['modified', 'Geändert'], ['created', 'Erstellt'], ['size', 'Größe'], ['kind', 'Art'], ['category', 'Kategorie'], ['path', 'Speicherort'], ['due', 'Frist'], ['sender', 'Absender der Rechnung'], ['billed', 'Rechnungsdatum'], ['amount', 'Rechnungsbetrag']].map(([key, text]) => ({ icon: q.sort === key ? 'check' : 'blank', text, run: () => { q.sort = key; fire('query'); } })))),
     tool(layout.gallery ? 'list-flat' : 'layout', layout.gallery ? 'Als Liste zeigen' : 'Als Galerie zeigen', () => { layout.gallery = !layout.gallery; saveLayout(); drawHead(); paint(); }),
     q.text || active ? tool('save', 'Suche speichern', act.saveSearch) : null),
   h('div.filters',
@@ -70,7 +75,7 @@ export function drawHead() {
     filter(names('categories', 'categories') || 'Kategorie', q.categories.length, () => pick('Nach Kategorie filtern', 'categories', S.data.categories.map((c) => ({ value: c.id, text: c.name, color: c.color, rider: true }))), () => { q.categories = []; }),
     filter(names('tags', 'tags') || 'Tags', q.tags.length, () => pick('Dateien müssen alle gewählten Tags haben', 'tags', S.data.tags.map((t) => ({ value: t.id, text: t.name, color: t.color }))), () => { q.tags = []; }),
     filter({ 7: 'Letzte 7 Tage', 30: 'Letzte 30 Tage', 365: 'Letztes Jahr' }[q.days] || 'Zeitraum', q.days, (e) => menu(e, [[null, 'Jederzeit'], [7, 'Letzte 7 Tage'], [30, 'Letzte 30 Tage'], [365, 'Letztes Jahr']].map(([days, text]) => ({ icon: q.days === days ? 'check' : 'blank', text, run: () => { q.days = days; act.setScope(q.scope, q.id); } }))), () => { q.days = null; })),
-  layout.gallery ? null : h('div.cols', h('span'), COLS.map(([key, text, cls]) => h('button' + (cls ? `.${cls}` : ''), { onclick: () => { if (!key) return; if (q.sort === key) q.desc = !q.desc; else Object.assign(q, { sort: key, desc: key === 'modified' || key === 'size' }); fire('query'); } }, text, q.sort === key && icon(q.desc ? 'chevron-down' : 'chevron-up'))))];
+  layout.gallery ? null : h('div.cols', h('span'), (bills() ? BILL_COLS : COLS).map(([key, text, cls]) => h('button' + (cls ? `.${cls}` : ''), { onclick: () => { if (!key) return; if (q.sort === key) q.desc = !q.desc; else Object.assign(q, { sort: key, desc: ['modified', 'size', 'amount', 'billed'].includes(key) }); fire('query'); } }, text, q.sort === key && icon(q.desc ? 'chevron-down' : 'chevron-up'))))];
   if (!box) {
     canvas = h('div.canvas');
     box = h('div.rows', { tabIndex: 0, role: 'listbox', ariaLabel: 'Dateien', ariaMultiSelectable: 'true', onscroll: () => requestAnimationFrame(paint), onkeydown: keys }, canvas);
@@ -101,9 +106,10 @@ function row(r, i) {
   const c = byId('categories', r.category), tall = deep();
   return h('div.row' + (tall ? '.deep' : ''), { ...events(r, i), title: r.mailbox ? r.name : r.path, style: { top: `${i * heightOf()}px`, ...color(c?.color) } }, h('i.spine'),
     h('div', h('div.name', { style: { padding: 0 } }, typeIcon(r.kind), h('span.cut', r.name), flags(r)), tall && h('div.snip.cut', r.snippet ? marked(r.snippet) : r.mailbox ? 'Apple Mail' : r.dir)),
-    h('div.c-cat', h('span.cut.soft', c?.name || '')), h('div.c-tags', h('span.chips', r.tags.map((id) => byId('tags', id)).filter(Boolean).map((t) => h('span.chip', { style: color(t.color) }, h('i.dot'), t.name)))),
-    h('div.c-date.soft.num', S.query.scope === 'due' && r.due ? r.due.split('-').reverse().join('.') : day(r.modified)), h('div.c-size.soft.num', size(r.size)));
+    ...(bills() ? billCells(r, c) : [h('div.c-cat', h('span.cut.soft', c?.name || '')), h('div.c-tags', h('span.chips', r.tags.map((id) => byId('tags', id)).filter(Boolean).map((t) => h('span.chip', { style: color(t.color) }, h('i.dot'), t.name)))),
+    h('div.c-date.soft.num', S.query.scope === 'due' && r.due ? r.due.split('-').reverse().join('.') : day(r.modified)), h('div.c-size.soft.num', size(r.size))]));
 }
+const billCells = (r, c) => [h('div.c-cat', h('span.cut', r.invoice?.sender || '')), h('div.c-tags', h('span.cut.soft', c?.name || '')), h('div.c-date.sum.num', r.invoice?.cents == null ? h('span.faint', 'kein Betrag') : money(r.invoice.cents, r.invoice.currency)), h('div.c-size.soft.num', isoDay(r.invoice?.date))];
 
 function card(r, i, x, y, w, high) {
   const c = byId('categories', r.category);
@@ -139,7 +145,7 @@ export async function paint() {
     const r = rows.get(i);
     if (!r) continue;
     // Unveränderte Zeilen bleiben stehen, damit Vorschaubilder nicht flackern.
-    const key = JSON.stringify([r, layout.gallery, width, deep(), S.dataTurn]), old = drawn.get(i);
+    const key = JSON.stringify([r, bills(), layout.gallery, width, deep(), S.dataTurn]), old = drawn.get(i);
     const node = old?.key === key ? old.node : place(r, i);
     node.className = node.className.replace(/ (sel|cur|gone)\b/g, '') + state(r, i);
     next.set(i, { key, node });
@@ -214,7 +220,8 @@ function context(e, i) {
     S.query.scope === 'folder' && { icon: 'close', text: 'Aus diesem Ordner nehmen', run: () => act.assign([...S.selection], { remove_folders: [S.query.id] }, 'Aus Ordner entfernt') },
     { icon: 'star-empty', text: r.favorite ? 'Kein Favorit mehr' : 'Favorit', keys: 'F', run: run(act.toggleFavorite) }, { icon: 'calendar', text: 'Frist …', run: run(act.pickDue) }, null,
     one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(r.path) }, null,
-    S.data.archive && !r.mailbox && { icon: 'archive', text: 'In Ablage verschieben …', run: run(fileAway) },
+    S.data.archive && (!r.mailbox || r.attachment_count || !one) && { icon: 'archive', text: one && r.mailbox ? 'Anhänge in Ablage kopieren …' : 'In die Ablage legen …', run: run(fileAway) },
+    r.propose && { icon: 'close', text: 'Nicht mehr zur Ablage vorschlagen', run: () => api('filing_refuse', { ids: [...S.selection], on: true }) },
     one && !r.missing && !r.mailbox && { icon: 'move', text: 'Original verschieben …', run: () => act.moveOriginal(r) }]);
 }
 
@@ -234,5 +241,5 @@ async function keys(e) {
 }
 
 export const focusList = () => box?.focus();
-export const summaryText = () => `${plural(total, 'Datei', 'Dateien')}, ${size(bytes)}`;
+export const summaryText = () => (bills() ? [plural(total, 'Rechnung', 'Rechnungen'), ...Object.entries(sums).map(([currency, cents]) => money(cents, currency))].join(', ') : `${plural(total, 'Datei', 'Dateien')}, ${size(bytes)}`);
 on('query', () => load());

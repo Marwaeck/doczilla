@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE sources (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
@@ -52,15 +52,37 @@ ALTER TABLE files ADD COLUMN title TEXT;
 ALTER TABLE files ADD COLUMN dated INTEGER;
 ";
 
+/// Ausgelesene Rechnungsdaten, erweiterter Verlauf und Vorschläge für die Ablage
+const BILLS: &str = "
+-- manual 1: vom Nutzer eingetragen, wird nie überschrieben. Ohne Angaben heißt das: keine Rechnung
+CREATE TABLE invoices (file INTEGER PRIMARY KEY REFERENCES files ON DELETE CASCADE, manual INTEGER NOT NULL DEFAULT 0,
+  sender TEXT, number TEXT, date TEXT, cents INTEGER, currency TEXT, payable TEXT);
+-- billed 0: Text ist erfasst, aber noch nicht nach Rechnungsdaten durchsucht
+ALTER TABLE files ADD COLUMN billed INTEGER NOT NULL DEFAULT 0;
+UPDATE files SET billed = 1 WHERE indexed <> 1;
+CREATE INDEX files_billed ON files(billed) WHERE billed = 0;
+-- Nachrichten ohne Anhang hatten bisher keinen gespeicherten Text, können aber selbst eine Rechnung sein.
+UPDATE files SET indexed = 0 WHERE ext = 'emlx' AND id NOT IN (SELECT file FROM attachments);
+-- part: Nummer des E-Mail-Anhangs, across: über Laufwerksgrenzen, alias: am alten Ort bleibt ein Alias
+ALTER TABLE moves ADD COLUMN part INTEGER;
+ALTER TABLE moves ADD COLUMN across INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE moves ADD COLUMN alias INTEGER NOT NULL DEFAULT 0;
+-- Abgelegter Anhang und die E-Mail, aus der er stammt
+CREATE TABLE links (file INTEGER PRIMARY KEY REFERENCES files ON DELETE CASCADE, mail INTEGER NOT NULL REFERENCES files ON DELETE CASCADE, part INTEGER NOT NULL);
+-- Für diese Dateien soll keine Regel mehr die Ablage vorschlagen.
+CREATE TABLE refused (file INTEGER PRIMARY KEY REFERENCES files ON DELETE CASCADE);
+";
+
 pub fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open(path).with_context(|| format!("Datenbank {} lässt sich nicht öffnen", path.display()))?;
     db.busy_timeout(std::time::Duration::from_secs(20))?;
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {
-        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} {MAILS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
-        1 => db.execute_batch(&format!("BEGIN; {MOVES} {MAILS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
-        2 => db.execute_batch(&format!("BEGIN; {MAILS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} {MOVES} {MAILS} {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        1 => db.execute_batch(&format!("BEGIN; {MOVES} {MAILS} {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        2 => db.execute_batch(&format!("BEGIN; {MAILS} {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
+        3 => db.execute_batch(&format!("BEGIN; {BILLS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?,
         SCHEMA_VERSION => {}
         newer => bail!("Die Datenbank stammt aus einer neueren DocZilla-Version ({newer})."),
     }

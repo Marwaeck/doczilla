@@ -10,9 +10,11 @@ Mac-App, die lokale Dateien an einem Ort zeigt und ordnet, ohne die Originale an
 
 Die Datenbank liegt in `~/Library/Application Support/de.doczilla.app/`. Zum Ausprobieren mit eigener Datenbank: `DocZilla --data ORDNER`.
 
-Grundregel: Originale werden nur gelesen. Einzige Ausnahme ist `core/src/mover.rs`, aufgerufen nach Bestätigung.
+Grundregel: Originale werden nur gelesen. Einzige Ausnahme ist `core/src/mover.rs`, aufgerufen nach Bestätigung. Auf ein anderes Laufwerk heißt: kopieren, Prüfsumme vergleichen, dann Original in den Papierkorb.
 
 Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs ausgeschaltet. Jede Bewegung steht vorher in der Tabelle `moves`, dadurch lässt sich ein Absturz beim nächsten Start klären und jede Datei zurücklegen. Regeln lösen nie eine Bewegung aus.
+
+Rechnungsdaten liest `core/src/invoice.rs` aus dem erfassten Text, `core/src/engine/bills.rs` speichert sie und berechnet die Erinnerungen, `core/src/overview.rs` schreibt das PDF. Mitteilungen plant `app/src/remind.rs`, bei `--data` nur mit gesetzter Variable `DOCZILLA_MITTEILUNGEN`.
 
 ## Updates
 

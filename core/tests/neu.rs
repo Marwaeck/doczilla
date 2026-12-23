@@ -157,7 +157,8 @@ fn steuerexport_packt_belege_und_tabelle() {
 
     let mut zip = zip::ZipArchive::new(std::fs::File::open(&target).unwrap()).unwrap();
     let mut content = BTreeMap::new();
-    for i in 0..zip.len() { let mut file = zip.by_index(i).unwrap(); let mut data = Vec::new(); file.read_to_end(&mut data).unwrap(); content.insert(file.name().unwrap().to_string(), String::from_utf8(data).unwrap()); }
+    for i in 0..zip.len() { let mut file = zip.by_index(i).unwrap(); let mut data = Vec::new(); file.read_to_end(&mut data).unwrap(); content.insert(file.name().unwrap().to_string(), String::from_utf8_lossy(&data).into_owned()); }
+    assert!(content["Belege 2020/Übersicht 2020.pdf"].starts_with("%PDF"));
     let mut same = [content["Belege 2020/Rechnungen/Rechnung 2020.txt"].as_str(), content["Belege 2020/Rechnungen/Rechnung 2020 (2).txt"].as_str()];
     same.sort();
     assert_eq!(same, ["eins", "zwei"]);

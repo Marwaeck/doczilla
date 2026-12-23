@@ -91,7 +91,7 @@ fn ablegen_und_zuruecklegen() {
     let item = lab.call("item", json!({"id": bill}));
     assert_eq!((&item["note"], &item["category"]), (&json!("bezahlt"), &json!(category)), "Angaben wandern mit");
     assert_eq!(fingerprint(&docs).len(), 2, "nur das Projekt bleibt");
-    assert_eq!(lab.plan(json!([{"id": bill}]))[0]["blocked"], "Liegt schon in der Ablage.");
+    assert_eq!(lab.plan(json!([{"id": bill}]))[0]["blocked"], "Liegt schon dort in der Ablage.");
 
     // Alten Ordner entfernen: Er entsteht beim Zurücklegen neu.
     std::fs::remove_dir_all(docs.join("Tief")).unwrap();
@@ -194,8 +194,10 @@ fn projekte_werden_nur_kopiert_und_eingaben_geprueft() {
 fn alte_datenbank_wird_erweitert() {
     let lab = lab();
     let path = lab.base.join("Daten/doczilla.sqlite");
+    let bills = "DROP INDEX files_billed; ALTER TABLE files DROP COLUMN billed; DROP TABLE invoices; DROP TABLE links; DROP TABLE refused;";
+    let moves = "ALTER TABLE moves DROP COLUMN part; ALTER TABLE moves DROP COLUMN across; ALTER TABLE moves DROP COLUMN alias;";
     let older = "ALTER TABLE files DROP COLUMN title; ALTER TABLE files DROP COLUMN dated;";
-    for back in [format!("{older} DROP TABLE moves; PRAGMA user_version = 1;"), format!("{older} PRAGMA user_version = 2;")] {
+    for back in [format!("{bills} {older} DROP TABLE moves; PRAGMA user_version = 1;"), format!("{bills} {moves} {older} PRAGMA user_version = 2;"), format!("{bills} {moves} PRAGMA user_version = 3;")] {
         rusqlite::Connection::open(&path).unwrap().execute_batch(&back).unwrap();
         let engine = start(&lab.base);
         assert_eq!(engine.call("filing_history", &json!({})).unwrap(), json!([]));

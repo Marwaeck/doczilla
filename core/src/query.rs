@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Query {
-    /// all, favorites, recent, unsorted, mail, due, missing, category, tag, folder, source, rule, duplicates
+    /// all, favorites, recent, unsorted, mail, invoices, filing, due, missing, category, tag, folder, source, rule, duplicates
     pub scope: String,
     pub id: Option<i64>,
     pub text: String,
@@ -29,7 +29,8 @@ pub struct Terms {
 }
 
 const FIELDS: &[(&str, &str)] = &[("tag", "tag"), ("kategorie", "category"), ("kat", "category"), ("art", "kind"),
-    ("endung", "ext"), ("ordner", "folder"), ("pfad", "path"), ("notiz", "note")];
+    ("endung", "ext"), ("ordner", "folder"), ("pfad", "path"), ("notiz", "note"),
+    ("absender", "sender"), ("rechnung", "number"), ("betrag", "amount")];
 
 pub fn parse(text: &str) -> Terms {
     let mut parts: Vec<String> = Vec::new();
@@ -97,6 +98,9 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
         "kind" => item.file.kind == value || kind_alias(value) == Some(item.file.kind.as_str()),
         "ext" => item.file.ext == value.trim_start_matches('.'),
         "path" => item.file.fold_dir.contains(value),
+        "sender" => item.file.fold_sender.contains(value),
+        "number" => item.file.invoice.as_ref().and_then(|bill| bill.number.as_ref()).is_some_and(|number| fold(number).contains(value)),
+        "amount" => item.file.invoice.as_ref().and_then(|bill| bill.cents).is_some_and(|cents| amount_matches(cents, value)),
         "note" => fold(&item.note).contains(value),
         _ => false,
     };
@@ -106,6 +110,8 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
     let in_scope = |item: &Item| match query.scope.as_str() {
         _ if browsing && item.file.mailbox => false,
         "mail" => item.file.mailbox,
+        "invoices" => item.file.invoice.is_some(),
+        "filing" => item.propose,
         "favorites" => item.favorite,
         "recent" => ctx.now - item.file.modified <= 30 * 86_400_000,
         "unsorted" => item.unsorted(),
@@ -131,6 +137,9 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
     }).map(|(index, _)| index).collect();
 
     let category = |item: &Item| item.category.and_then(|id| categories.get(&id)).map_or("\u{10FFFF}", String::as_str).to_string();
+    let amount = |item: &Item| item.file.invoice.as_ref().and_then(|bill| bill.cents);
+    let billed = |item: &Item| item.file.invoice.as_ref().and_then(|bill| bill.date.clone());
+    fn sender(item: &Item) -> &str { if item.file.fold_sender.is_empty() { "\u{10FFFF}" } else { &item.file.fold_sender } }
     let compare = |a: &Item, b: &Item| -> Ordering {
         match query.sort.as_str() {
             _ if query.scope == "duplicates" => ctx.duplicates.get(&a.file.id).cmp(&ctx.duplicates.get(&b.file.id)),
@@ -139,6 +148,9 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
             "kind" => a.file.kind.cmp(&b.file.kind).then_with(|| a.file.ext.cmp(&b.file.ext)),
             "size" => a.file.size.cmp(&b.file.size),
             "path" => a.file.fold_dir.cmp(&b.file.fold_dir),
+            "amount" => amount(a).cmp(&amount(b)),
+            "billed" => billed(a).cmp(&billed(b)),
+            "sender" => sender(a).cmp(sender(b)),
             "due" => a.due.cmp(&b.due),
             "created" => a.file.created.cmp(&b.file.created),
             _ => a.file.modified.cmp(&b.file.modified),
@@ -150,6 +162,15 @@ pub fn run(items: &[Item], query: &Query, terms: &Terms, ctx: &Context) -> Vec<u
         order.then_with(|| items[a].file.path.cmp(&items[b].file.path))
     });
     hits
+}
+
+/// Beispiele: 49,90 oder >100 oder <50 oder 10-20
+fn amount_matches(cents: i64, value: &str) -> bool {
+    let read = |text: &str| -> Option<i64> { text.trim_matches('€').replace(',', ".").parse::<f64>().ok().map(|value| (value * 100.0).round() as i64) };
+    if let Some(limit) = value.strip_prefix('>') { return read(limit).is_some_and(|limit| cents > limit); }
+    if let Some(limit) = value.strip_prefix('<') { return read(limit).is_some_and(|limit| cents < limit); }
+    if let Some((from, to)) = value.split_once('-') { return read(from).zip(read(to)).is_some_and(|(from, to)| (from..=to).contains(&cents)); }
+    read(value) == Some(cents)
 }
 
 fn kind_alias(value: &str) -> Option<&'static str> {

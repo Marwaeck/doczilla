@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+mod remind;
 mod update;
 
 use doczilla_core::scan::Reach;
@@ -114,6 +115,31 @@ async fn save_attachment(app: AppHandle, core: Core<'_>, id: i64, index: usize) 
     }).await
 }
 
+/// Mitteilungen gibt es nur in der fertigen App.
+struct Reminders(bool);
+
+#[tauri::command]
+async fn remind_status(on: State<'_, Reminders>) -> Result<&'static str, String> {
+    if !on.0 { return Ok("fehlt"); }
+    background(|| Ok(remind::status())).await
+}
+
+/// Zeigt eine Mitteilung zur Probe und fragt vorher, falls nötig, nach Erlaubnis.
+#[tauri::command]
+async fn remind_test(on: State<'_, Reminders>) -> Result<bool, String> {
+    if !on.0 { return Ok(false); }
+    background(|| { let ok = remind::ask(); if ok { remind::test(); } Ok(ok) }).await
+}
+
+#[tauri::command]
+fn open_notification_settings(app: AppHandle) -> Result<(), String> {
+    app.opener().open_url("x-apple.systempreferences:com.apple.preference.notifications", None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Datei, deren Mitteilung angeklickt wurde
+#[tauri::command]
+fn clicked_reminder() -> Option<i64> { remind::CLICKED.lock().unwrap().take() }
+
 /// what: "backup" oder "export"
 #[tauri::command]
 async fn save_as(app: AppHandle, core: Core<'_>, what: String) -> Result<Option<String>, String> {
@@ -147,7 +173,8 @@ async fn move_original(app: AppHandle, core: Core<'_>, id: i64) -> Result<Option
             Reach::Outside => "\n\nDer Zielordner gehört nicht zu deinen Speicherorten. Ohne ihn verschwindet die Datei aus DocZilla. Auf der Festplatte bleibt sie erhalten.",
             Reach::Skipped => "\n\nDocZilla liest diesen Zielordner nicht ein. Die Datei verschwindet deshalb aus DocZilla. Auf der Festplatte bleibt sie erhalten.",
         };
-        let text = format!("Die Datei wird auf der Festplatte wirklich verschoben.\n\nVon: {}\nNach: {}{note}", from.display(), directory.display());
+        let across = if core.crosses(&from, &directory) { "\n\nDer Zielordner liegt auf einem anderen Laufwerk. DocZilla kopiert die Datei dorthin, prüft die Kopie und legt das Original dann in den Papierkorb." } else { "" };
+        let text = format!("Die Datei wird auf der Festplatte wirklich verschoben.\n\nVon: {}\nNach: {}{note}", from.display(), directory.display()) + across;
         const ADOPT: &str = "Verschieben und Ordner aufnehmen";
         const MOVE: &str = "Nur verschieben";
         let buttons = if reach == Reach::Outside {
@@ -237,6 +264,16 @@ async fn tax_export(app: AppHandle, core: Core<'_>, year: i32, ids: Vec<i64>) ->
     }).await
 }
 
+/// Übersicht eines Steuerjahrs als PDF sichern
+#[tauri::command]
+async fn tax_pdf(app: AppHandle, core: Core<'_>, year: i32, ids: Vec<i64>) -> Result<Option<Value>, String> {
+    let core = core.inner().clone();
+    background(move || {
+        let Some(target) = app.dialog().file().set_title("Steuerübersicht sichern").set_file_name(format!("Steuerübersicht {year}.pdf")).blocking_save_file() else { return Ok(None) };
+        core.tax_pdf(&target.into_path()?, year, &ids).map(Some)
+    }).await
+}
+
 #[tauri::command]
 async fn choose_update_dir(app: AppHandle, core: Core<'_>) -> Result<bool, String> {
     let core = core.inner().clone();
@@ -260,7 +297,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &Submenu::with_items(app, "Ablage", true, &[
             &item("add_source", "Speicherort hinzufügen …", Some("CmdOrCtrl+O"))?, &item("scan", "Neu einlesen", Some("CmdOrCtrl+R"))?, &line()?,
             &item("new_folder", "Neuer Ordner", Some("CmdOrCtrl+N"))?, &item("new_rule", "Neue Regel", Some("CmdOrCtrl+Shift+N"))?, &line()?,
-            &item("export", "Liste exportieren …", None)?, &item("tax", "Steuerexport …", None)?, &item("suggestions", "Vorschläge durchsehen …", None)?, &item("validate", "Datenbank prüfen", None)?, &line()?,
+            &item("export", "Liste exportieren …", None)?, &item("tax", "Steuerjahr auswerten …", None)?, &item("suggestions", "Vorschläge durchsehen …", None)?, &item("validate", "Datenbank prüfen", None)?, &line()?,
             &item("close_tab", "Tab schließen", Some("CmdOrCtrl+W"))?,
         ])?,
         &Submenu::with_items(app, "Bearbeiten", true, &[
@@ -351,7 +388,7 @@ fn main() {
             let core = context.app_handle().try_state::<Arc<Engine>>().map(|core| core.inner().clone());
             std::thread::spawn(move || responder.respond(files::serve(core.as_deref(), &request)));
         })
-        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export])
+        .invoke_handler(tauri::generate_handler![api, add_source, suggested_sources, add_suggested, open_file, open_link, save_attachment, save_as, move_original, choose_archive, update_check, update_install, choose_update_dir, tray_visible, open_disk_access, tax_export, tax_pdf, remind_status, remind_test, open_notification_settings, clicked_reminder])
         .setup(move |app| {
             let handle = app.handle().clone();
             let dir = match data.clone() { Some(dir) => dir, None => app.path().app_data_dir()? };
@@ -361,9 +398,25 @@ fn main() {
                 command.arg("--ocr").arg(path);
                 native::run(&mut command, Duration::from_secs(300)).map(|data| String::from_utf8_lossy(&data).into_owned())
             }) as extract::Ocr);
-            let core = Engine::open(&dir, helper, ocr, Box::new(move |event, value| { let _ = handle.emit(event, value); }))
+            let (changed, changes) = std::sync::mpsc::channel();
+            let core = Engine::open(&dir, helper, ocr, Box::new(move |event, value| {
+                if event == "changed" { let _ = changed.send(()); }
+                let _ = handle.emit(event, value);
+            }))
                 .map_err(|error| format!("{error:#}"))?;
             app.manage(core.clone());
+            let reminders = remind::available(data.is_some());
+            app.manage(Reminders(reminders));
+            if reminders {
+                let handle = app.handle().clone();
+                remind::listen(Box::new(move || { show_window(&handle); let _ = handle.emit("reminder", ()); }));
+                let core = core.clone();
+                std::thread::spawn(move || loop {
+                    remind::sync(&core.reminders());
+                    // Nach einer Änderung kurz warten, bis Ruhe ist. Ohne Änderung alle sechs Stunden, damit die nächsten Fristen nachrücken.
+                    if changes.recv_timeout(Duration::from_secs(6 * 3600)).is_ok() { while changes.recv_timeout(Duration::from_secs(3)).is_ok() {} }
+                });
+            }
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("DocZilla").inner_size(1480.0, 920.0).min_inner_size(900.0, 560.0)
                 // Ziehen und Ablegen innerhalb der Oberfläche

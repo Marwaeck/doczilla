@@ -71,3 +71,52 @@ pub fn in_cloud(path: &Path) -> bool {
     #[cfg(not(target_os = "macos"))]
     false
 }
+
+/// Legt eine Datei in den Papierkorb. Auf Laufwerken ohne Papierkorb schlägt das fehl, und die Datei bleibt liegen.
+#[cfg(target_os = "macos")]
+pub fn trash(path: &Path) -> anyhow::Result<()> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().ok_or_else(|| anyhow::anyhow!("Ungültiger Pfad"))?));
+    NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|error| anyhow::anyhow!("{}", error.localizedDescription()))
+}
+
+/// Nur zum Entwickeln: Der Ordner für den Papierkorb kommt aus der Umgebung.
+#[cfg(not(target_os = "macos"))]
+pub fn trash(path: &Path) -> anyhow::Result<()> {
+    let bin = std::env::var("DOCZILLA_PAPIERKORB").map_err(|_| anyhow::anyhow!("Hier gibt es keinen Papierkorb."))?;
+    std::fs::create_dir_all(&bin)?;
+    std::fs::copy(path, Path::new(&bin).join(path.file_name().unwrap_or_default()))?;
+    Ok(std::fs::remove_file(path)?)
+}
+
+/// Hinterlässt am Ort `at` einen Alias auf `target`.
+#[cfg(target_os = "macos")]
+pub fn make_alias(target: &Path, at: &Path) -> anyhow::Result<()> {
+    use objc2_foundation::{NSString, NSURLBookmarkCreationOptions, NSURL};
+    let url = |path: &Path| path.to_str().map(|path| NSURL::fileURLWithPath(&NSString::from_str(path))).ok_or_else(|| anyhow::anyhow!("Ungültiger Pfad"));
+    if at.symlink_metadata().is_ok() { anyhow::bail!("Der Ort ist schon belegt."); }
+    let options = NSURLBookmarkCreationOptions::SuitableForBookmarkFile;
+    let data = url(target)?.bookmarkDataWithOptions_includingResourceValuesForKeys_relativeToURL_error(options, None, None).map_err(|error| anyhow::anyhow!("{}", error.localizedDescription()))?;
+    let place = url(at)?;
+    NSURL::writeBookmarkData_toURL_options_error(&data, &place, options.0).map_err(|error| anyhow::anyhow!("{}", error.localizedDescription()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn make_alias(target: &Path, at: &Path) -> anyhow::Result<()> { Ok(std::os::unix::fs::symlink(target, at)?) }
+
+/// Alias des Finders oder symbolische Verknüpfung, also kein eigener Inhalt
+pub fn is_alias(path: &Path) -> bool {
+    let Ok(meta) = path.symlink_metadata() else { return false };
+    if meta.is_symlink() { return true; }
+    let mut head = [0u8; 12];
+    meta.is_file() && std::fs::File::open(path).and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head)).is_ok() && head == *b"book\0\0\0\0mark"
+}
+
+/// Ist das Laufwerk zu diesem Pfad angeschlossen? Ein abgezogenes darf keinen leeren Ersatzordner unter /Volumes bekommen.
+pub fn mounted(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(rest) = path.strip_prefix("/Volumes") else { return true };
+    let Some(name) = rest.components().next() else { return false };
+    let device = |path: &Path| path.metadata().ok().map(|meta| meta.dev());
+    match (device(&Path::new("/Volumes").join(name)), device(Path::new("/Volumes"))) { (Some(drive), Some(system)) => drive != system, _ => false }
+}

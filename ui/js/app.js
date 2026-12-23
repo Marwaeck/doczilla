@@ -1,5 +1,5 @@
 import { $, debounce, h, icon, number, plural, quickPick, toast, tool } from './dom.js';
-import { api, fire, layout, listen, on, S, saveLayout } from './store.js';
+import { api, fire, layout, listen, on, S, saveLayout, shell } from './store.js';
 import * as act from './actions.js';
 import * as list from './list.js';
 import { drawInspector } from './inspector.js';
@@ -25,9 +25,9 @@ const COMMANDS = {
   new_folder: ['Neuer Ordner', 'new-folder', () => act.editFolder(), '⌘N'], new_tag: ['Neuer Tag', 'tag', () => act.editLabel('tag')], new_category: ['Neue Kategorie', 'bookmark', () => act.editLabel('category')],
   new_rule: ['Neue Regel', 'wand', () => openTab({ type: 'rule', id: 0 }), '⇧⌘N'], validate: ['Datenbank prüfen', 'database', () => act.validate()], validate_deep: ['Datenbank gründlich prüfen', 'database', () => act.validate(true)],
   duplicates: ['Dubletten suchen', 'copy', act.findDuplicates], backup: ['Datenbank sichern …', 'save-as', () => act.saveAs('backup')], export: ['Aktuelle Liste als CSV exportieren …', 'export', () => act.saveAs('export')],
-  file_away: ['Auswahl in Ablage verschieben …', 'archive', async () => (S.data.archive || await setupArchive()) && (S.selection.size ? fileAway(await list.fullRows()) : toast('Wähle zuerst Dateien in der Liste aus.'))],
+  file_away: ['Auswahl in die Ablage legen …', 'archive', async () => (S.data.archive || await setupArchive()) && (S.selection.size ? fileAway(await list.fullRows()) : toast('Wähle zuerst Dateien in der Liste aus.'))],
   moves: ['Verlauf der verschobenen Dateien', 'history', showHistory],
-  suggestions: ['Vorschläge für Kategorie und Tags durchsehen', 'lightbulb', reviewSuggestions], tax: ['Steuerexport: Belege eines Jahres als ZIP …', 'file-zip', taxExport], connect_mail: ['Apple Mail verbinden …', 'mail', connectMail],
+  suggestions: ['Vorschläge für Kategorie und Tags durchsehen', 'lightbulb', reviewSuggestions], tax: ['Steuerjahr auswerten: Übersicht als PDF oder Belege als ZIP …', 'file-pdf', taxExport], invoices: ['Rechnungen zeigen', 'credit-card', () => act.setScope('invoices', null, { sort: 'billed', desc: true })], connect_mail: ['Apple Mail verbinden …', 'mail', connectMail],
   update: ['Nach Updates suchen', 'cloud-download', () => checkUpdate()],
   save_search: ['Suche speichern', 'save', act.saveSearch], undo: ['Letzte Zuordnung rückgängig machen', 'discard', act.undo, '⌘Z'], settings: ['Einstellungen', 'settings-gear', () => openTab({ type: 'settings' }), '⌘,'],
   sidebar: ['Seitenleiste ein- oder ausblenden', 'layout-sidebar-left', toggle('sidebar'), '⌘B'], inspector: ['Eigenschaften ein- oder ausblenden', 'layout-sidebar-right', toggle('inspector'), '⌘I'], panel: ['Unteren Bereich ein- oder ausblenden', 'layout-panel', toggle('panel'), '⌘J'],
@@ -70,7 +70,7 @@ search.onkeydown = (e) => {
   if (e.key === 'Escape') { search.value = ''; S.query.text = ''; fire('query'); list.focusList(); }
   if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.focusList(); }
 };
-search.title = 'Beispiele: miete 2026   "zweite mahnung"   -entwurf   tag:steuer   art:pdf   endung:docx   ordner:finanzen';
+search.title = 'Beispiele: miete 2026   "zweite mahnung"   -entwurf   tag:steuer   art:pdf   endung:docx   ordner:finanzen   absender:stadtwerke   betrag:>100';
 
 // Aufteilung --------------------------------------------------------------------------------------
 function applyLayout() {
@@ -128,10 +128,19 @@ listen('status', (e) => { if (S.data) { S.data.status = e.payload; drawStatus();
 listen('progress', (e) => { S.progress = e.payload; drawStatus(); if (S.checking) drawPanel(); });
 listen('error', (e) => toast(e.payload, { bad: true }));
 
+// Klick auf eine Mitteilung zu einer Frist, auch wenn er die App erst gestartet hat
+async function openReminder() {
+  const id = await shell('clicked_reminder');
+  const item = id && await api('item', { id }).catch(() => null);
+  if (item) openTab({ type: 'file', id, title: item.name, kind: item.kind, category: item.category });
+}
+listen('reminder', openReminder);
+
 act.setTheme(layout.theme);
 applyLayout();
 await reload();
 drawEditor(); restore(); drawPanel(); drawInspector();
 list.focusList();
 document.body.dataset.ready = 'true';
+openReminder();
 watchUpdates();

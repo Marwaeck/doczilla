@@ -1,4 +1,4 @@
-use crate::fold;
+use crate::{fold, invoice::Invoice};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -29,7 +29,7 @@ pub struct Condition {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Action {
-    /// tag, category, folder oder favorite
+    /// tag, category, folder, favorite oder archive (zur Ablage vorschlagen)
     pub kind: String,
     #[serde(default)]
     pub target: Option<i64>,
@@ -52,6 +52,8 @@ pub struct File {
     pub attachments: i64,
     /// Nachricht aus Apple Mail
     pub mailbox: bool,
+    pub invoice: Option<Invoice>,
+    pub fold_sender: String,
 }
 
 /// Was der Nutzer selbst festgelegt hat. Geht jeder Regel vor.
@@ -81,6 +83,10 @@ pub struct Item {
     pub due: Option<String>,
     pub due_done: bool,
     pub rules: Vec<i64>,
+    /// Eine Regel schlägt die zentrale Ablage vor. Bewegt wird nur nach Bestätigung.
+    pub propose: bool,
+    /// Kategorieordner in der Ablage, der nicht mehr zur Kategorie passt
+    pub misfit: Option<String>,
     /// Durchsuchbare Angaben ohne Dateiinhalt
     pub haystack: String,
 }
@@ -131,6 +137,11 @@ impl Prepared {
         match self.field.as_str() {
             "name" => self.compare(&file.fold_name),
             "path" => self.compare(&file.fold_dir),
+            "sender" => file.invoice.is_some() && self.compare(&file.fold_sender),
+            "amount" => self.number.zip(file.invoice.as_ref().and_then(|bill| bill.cents)).is_some_and(|(limit, cents)| {
+                let amount = cents as f64 / 100.0;
+                if self.op == "greater" { amount > limit } else { amount < limit }
+            }),
             "content" => {
                 let hit = self.hits.as_ref().is_some_and(|hits| hits.contains(&file.id));
                 hit == (self.op != "not_contains")
@@ -195,6 +206,7 @@ pub fn evaluate(file: File, manual: Option<&Manual>, rules: &[PreparedRule], tar
         for action in &prepared.rule.actions {
             match (action.kind.as_str(), action.target) {
                 ("favorite", _) => item.favorite = true,
+                ("archive", _) => item.propose = true,
                 ("tag", Some(id)) if targets.tags.contains_key(&id) => { item.rule_tags.insert(id); }
                 ("folder", Some(id)) if targets.folders.contains(&id) => { item.rule_folders.insert(id); }
                 // Die oberste passende Regel gewinnt.
@@ -225,7 +237,7 @@ pub fn evaluate(file: File, manual: Option<&Manual>, rules: &[PreparedRule], tar
     let mut words = String::new();
     for word in item.category.iter().filter_map(|id| targets.categories.get(id))
         .chain(item.tags.iter().filter_map(|id| targets.tags.get(id)))
-        .chain([&item.note]) {
+        .chain([&item.note]).chain(item.file.invoice.iter().flat_map(|bill| [&bill.sender, &bill.number]).flatten()) {
         words.push('\n');
         words.push_str(word);
     }

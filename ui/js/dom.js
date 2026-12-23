@@ -30,6 +30,9 @@ export const typeIcon = (kind) => icon((KINDS[kind] || KINDS.other)[1], `type k-
 export const COLORS = ['moss', 'teal', 'blue', 'violet', 'berry', 'red', 'orange', 'gold', 'gray'];
 
 export const number = (n) => n.toLocaleString('de-DE');
+/** Cent -> 1.234,56 € */
+export const money = (cents, currency) => `${(cents / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency === 'EUR' ? '€' : currency || ''}`.trim();
+export const isoDay = (iso) => (iso ? iso.split('-').reverse().join('.') : '');
 export const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
 export function size(bytes) {
   if (!bytes) return '–';

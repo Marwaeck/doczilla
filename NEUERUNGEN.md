@@ -1,5 +1,13 @@
 # Neuerungen
 
+## 0.4.0
+- Rechnungsdaten: Absender, Datum, Nummer und Betrag werden aus Dateien und allen E-Mails in Apple Mail gelesen, auch wenn die Rechnung nur im Text der E-Mail steht. Alles bleibt auf diesem Mac und lässt sich von Hand berichtigen
+- Neuer Bereich „Rechnungen“ mit Summe, Suche nach `absender:` und `betrag:>100`, Regeln nach Absender und Betrag
+- Steuerjahr auswerten: Übersicht als PDF mit Summen je Kategorie. Das ZIP enthält jetzt auch Beträge und das PDF. Doppelte Rechnungen sind abgewählt
+- Mitteilungen zu Fristen, auch wenn DocZilla nicht läuft
+- Zentrale Ablage: andere Laufwerke, E-Mail-Anhänge, Alias am alten Ort, Hinweis auf Dubletten, Umlagern bei geänderter Kategorie
+- Regeln können Dateien für die Ablage vorschlagen. Bewegt wird weiterhin nur nach deiner Bestätigung
+
 ## 0.3.2
 - Vorschaubilder für jedes Dateiformat in der Galerie: Seite, Cover oder Bild der Datei, sonst ein Auszug aus dem Inhalt. Nur was sich nicht lesen lässt, bekommt ein Blatt mit seiner Endung.
 

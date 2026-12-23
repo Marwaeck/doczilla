@@ -1038,11 +1038,15 @@ dependencies = [
 
 [[package]]
 name = "doczilla"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
+ "block2",
  "doczilla-core",
  "doczilla-ocr",
  "libc",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1055,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "doczilla-core"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1069,7 +1073,9 @@ dependencies = [
  "notify",
  "objc2-foundation",
  "pdf-extract",
+ "pdf-writer",
  "pulldown-cmark",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1081,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "doczilla-ocr"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "objc2",
  "objc2-core-foundation",
@@ -3058,7 +3064,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
+ "objc2-core-location",
  "objc2-foundation",
 ]
 
@@ -3220,6 +3229,18 @@ dependencies = [
  "postscript",
  "type1-encoding-parser",
  "unicode-normalization",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ebae694e2aa3805ba367e04697e9b41ebe8954ef86ae32b69534f4829899f3d"
+dependencies = [
+ "bitflags",
+ "itoa",
+ "memchr",
+ "ryu",
 ]
 
 [[package]]
@@ -3657,6 +3678,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "same-file"

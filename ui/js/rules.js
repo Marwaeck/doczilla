@@ -7,9 +7,10 @@ const FIELDS = {
   name: ['Dateiname', TEXT, 'z. B. Rechnung'], content: ['Inhalt', [['contains', 'enthält'], ['not_contains', 'enthält nicht']], 'z. B. Kundennummer 4711'],
   ext: ['Dateiendung', [['is', 'ist'], ['is_not', 'ist nicht']], 'z. B. pdf, docx'], kind: ['Art', [['is', 'ist'], ['is_not', 'ist nicht']]],
   path: ['Speicherort', TEXT, 'z. B. Downloads'], size: ['Größe', [['greater', 'größer als'], ['less', 'kleiner als']], 'MB'],
+  sender: ['Rechnung von', TEXT, 'z. B. Stadtwerke'], amount: ['Rechnungsbetrag', [['greater', 'größer als'], ['less', 'kleiner als']], '100'],
   modified: ['Geändert', [['within', 'in den letzten'], ['older', 'vor mehr als']], 'Tage'], created: ['Erstellt', [['within', 'in den letzten'], ['older', 'vor mehr als']], 'Tage'],
 };
-const ACTIONS = { category: ['Kategorie setzen', 'categories'], tag: ['Tag vergeben', 'tags'], folder: ['In Ordner zeigen', 'folders'], favorite: ['Als Favorit markieren'] };
+const ACTIONS = { category: ['Kategorie setzen', 'categories'], tag: ['Tag vergeben', 'tags'], folder: ['In Ordner zeigen', 'folders'], favorite: ['Als Favorit markieren'], archive: ['Zur Ablage vorschlagen'] };
 
 const options = (list, value) => list.map(([v, text]) => h('option', { value: v, selected: v === value }, text));
 
@@ -27,7 +28,7 @@ export function ruleView(tab, change, close) {
     const [, ops, hint] = FIELDS[c.field] || FIELDS.name;
     const value = c.field === 'kind' ? h('select', { onchange: (e) => { c.value = e.target.value; touched(); } }, options([['', 'Bitte wählen'], ...Object.entries(KINDS).map(([k, [t]]) => [k, t])], c.value))
       : h('input', { type: 'text', value: c.value, placeholder: hint, ariaLabel: 'Wert', oninput: (e) => { c.value = e.target.value; touched(); } });
-    const unit = { size: 'MB', modified: 'Tagen', created: 'Tagen' }[c.field];
+    const unit = { size: 'MB', amount: 'Euro', modified: 'Tagen', created: 'Tagen' }[c.field];
     return h('div.line', h('select', { ariaLabel: 'Eigenschaft', onchange: (e) => { c.field = e.target.value; c.op = FIELDS[c.field][1][0][0]; c.value = ''; drawConditions(); touched(); } }, options(Object.entries(FIELDS).map(([k, [t]]) => [k, t]), c.field)),
       h('select', { ariaLabel: 'Vergleich', onchange: (e) => { c.op = e.target.value; touched(); } }, options(ops, c.op)), value, unit && h('span.soft', unit), tool('trash', 'Bedingung entfernen', () => { rule.conditions.splice(i, 1); drawConditions(); touched(); }));
   }));
@@ -38,7 +39,7 @@ export function ruleView(tab, change, close) {
       if (e.target.value === 'new') { const id = a.kind === 'folder' ? await act.editFolder() : await act.editLabel(a.kind); if (id) a.target = id; } else a.target = Number(e.target.value) || null;
       drawActions(); touched();
     } }, options([['', 'Bitte wählen'], ...S.data[source].map((t) => [String(t.id), a.kind === 'folder' ? act.folderPath(t).join(' / ') : t.name]), ['new', 'Neu anlegen …']], a.target ? String(a.target) : ''));
-    return h('div.line', h('select', { ariaLabel: 'Aktion', onchange: (e) => { a.kind = e.target.value; a.target = null; drawActions(); touched(); } }, options(Object.entries(ACTIONS).map(([k, [t]]) => [k, t]), a.kind)), target || h('span.grow'), tool('trash', 'Aktion entfernen', () => { rule.actions.splice(i, 1); drawActions(); touched(); }));
+    return h('div.line', h('select', { ariaLabel: 'Aktion', onchange: (e) => { a.kind = e.target.value; a.target = null; drawActions(); touched(); } }, options(Object.entries(ACTIONS).map(([k, [t]]) => [k, t]), a.kind)), target || h('span.grow.soft', a.kind === 'archive' ? (S.data.archive ? 'Bewegt wird erst nach deiner Bestätigung.' : 'Dafür muss die zentrale Ablage eingeschaltet sein.') : ''), tool('trash', 'Aktion entfernen', () => { rule.actions.splice(i, 1); drawActions(); touched(); }));
   }));
 
   const preview = debounce(async () => {

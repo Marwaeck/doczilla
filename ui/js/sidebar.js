@@ -54,8 +54,8 @@ function section(key, title, tools, rows, empty) {
 function files(head) {
   const d = S.data, c = d.counts;
   const library = [['all', 'Alle Dateien', 'library', c.all], ['recent', 'Zuletzt geändert', 'history', c.recent], ['favorites', 'Favoriten', 'star-full', c.favorites],
-    ['due', 'Fristen', 'calendar', c.due], ['unsorted', 'Nicht zugeordnet', 'inbox', c.unsorted], ...(mailbox() ? [['mail', 'Apple Mail', 'mail', c.mail]] : []), ...(c.missing ? [['missing', 'Fehlende Dateien', 'warning', c.missing]] : [])]
-    .map(([scope, name, symbol, count]) => node({ scope, name, count, lead: icon(symbol), click: () => act.setScope(scope, null, scope === 'due' ? { sort: 'due', desc: false } : {}) }));
+    ['due', 'Fristen', 'calendar', c.due], ['invoices', 'Rechnungen', 'credit-card', c.invoices], ...(d.archive && c.filing ? [['filing', 'Vorschläge zur Ablage', 'archive', c.filing]] : []), ['unsorted', 'Nicht zugeordnet', 'inbox', c.unsorted], ...(mailbox() ? [['mail', 'Apple Mail', 'mail', c.mail]] : []), ...(c.missing ? [['missing', 'Fehlende Dateien', 'warning', c.missing]] : [])]
+    .map(([scope, name, symbol, count]) => node({ scope, name, count, lead: icon(symbol), click: () => act.setScope(scope, null, scope === 'due' ? { sort: 'due', desc: false } : scope === 'invoices' ? { sort: 'billed', desc: true } : {}) }));
 
   const tree = (parent, depth) => d.folders.filter((f) => f.parent === parent).flatMap((f) => {
     const children = d.folders.some((x) => x.parent === f.id), key = `folder${f.id}`, closed = layout.closed[key];
