@@ -44,7 +44,7 @@ Safari und das Symbol auf dem Home-Bildschirm teilen sich keine Anmeldung. Nach 
 
 Neue Version: Nummer in `app/tauri.conf.json` erhöhen und `NEUERUNGEN.md` ergänzen.
 
-Weil das Repository privat ist, braucht jeder Mac einmalig das Programm `gh` und `gh auth login`. Wer in dieses Repository schreiben darf, kann Updates ausliefern: Eine eigene Signatur mit Entwicklerzertifikat gibt es noch nicht.
+Solange das Repository öffentlich ist, brauchen Updates kein Konto. Bei einem privaten Repository braucht jeder Mac einmalig das Programm `gh` und `gh auth login`. Wer in dieses Repository schreiben darf, kann Updates ausliefern: Eine eigene Signatur mit Entwicklerzertifikat gibt es noch nicht.
 
 ## Apple Mail
 

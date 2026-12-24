@@ -64,8 +64,7 @@ pub fn fetch(repo: &str, file: &str, dir: &Path, limit: Duration) -> Result<()> 
     let loaded = native::run(&mut command, limit).is_some() && part.is_file();
     if loaded { std::fs::rename(&part, &target)?; return Ok(()); }
     let _ = std::fs::remove_file(&part);
-    if gh.is_none() { fail!("Für Updates von GitHub fehlt das Programm gh. Installiere es und melde dich einmal mit „gh auth login“ an."); }
-    fail!("GitHub liefert kein Update. Entweder fehlt die Verbindung, dieser Mac ist nicht mit „gh auth login“ angemeldet, oder es gibt noch keine veröffentlichte Version.")
+    fail!("GitHub ist gerade nicht erreichbar oder liefert keine veröffentlichte Version. Prüfe die Internetverbindung und versuche es später noch einmal.")
 }
 
 /// Die höhere von zwei Fassungen. Bei Gleichstand gewinnt der Ordner, dann muss nichts geladen werden.
