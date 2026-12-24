@@ -38,7 +38,7 @@
 {{ content }}</article>{% endif %}
 </main>
 <footer class="fuss">
-  <p>DocZilla {{ site.data.app.version }} für macOS {{ site.data.app.macos }} oder neuer</p>
+  <p>DocZilla {{ site.data.app.version }} für macOS {{ site.data.app.macos }} oder neuer{% if site.quellcode_offen %}. Freie Software unter der <a href="{{ site.repo }}/blob/main/LICENSE">GPL-3.0</a>.{% endif %}</p>
   <nav aria-label="Fußzeile">
     <a href="{{ '/installation/' | relative_url }}">Installation</a>
     <a href="{{ '/datenschutz/' | relative_url }}">Datenschutz</a>

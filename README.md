@@ -37,3 +37,7 @@ Weil das Repository privat ist, braucht jeder Mac einmalig das Programm `gh` und
 ## Apple Mail
 
 DocZilla liest `~/Library/Mail` nur. macOS verlangt dafür den Festplattenvollzugriff.
+
+## Lizenz
+
+DocZilla steht unter der GNU General Public License, Version 3 (GPL-3.0), Wortlaut in [LICENSE](LICENSE). Mitgelieferte Bibliotheken in `ui/vendor` und die Schriften in `docs/schriften` behalten ihre eigenen Lizenzen.
