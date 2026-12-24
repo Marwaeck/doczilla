@@ -9,6 +9,8 @@ export DOCZILLA_UPDATES="${DOCZILLA_UPDATES:-$PWD/dist/updates}"
 # Aus den Releases dieses Repositories holen auch andere Macs ihre Updates. Leer: nur der Ordner.
 export DOCZILLA_REPO="${DOCZILLA_REPO-Marwaeck/doczilla}"
 export TAURI_CONFIG="{\"version\":\"$VERSION\"}"
+# Der Benutzername aus den Pfaden dieses Macs hat im fertigen Programm nichts zu suchen.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/bau"
 cargo build --release -p doczilla --features tauri/custom-protocol
 
 APP=dist/DocZilla.app

@@ -295,7 +295,7 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .planrow { display: flex; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); } .planrow:last-child { border-bottom: 0; }
 .dialog .planrow input[type=checkbox] { width: auto; margin: 7px 0 0; align-self: flex-start; }
 .planbody { flex: 1; min-width: 0; } .planfields { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
-.dialog .planfields input { width: 150px; } .dialog .planfields .year { width: 58px; } .dialog .planfields .grow { width: auto; } .planfields select { width: 122px; flex: none; }
+.dialog .planfields input { width: 150px; } .dialog .planfields .year { width: 58px; } .dialog .planfields .grow { width: auto; } .planfields select { width: 122px; flex: none; margin: 0; }
 .planrow.off .planfields, .planrow.off .planpath { opacity: .55; }
 .planpath { font-size: 12px; color: var(--soft); user-select: text; -webkit-user-select: text; }
 .planhint { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; margin-top: 3px; } .planhint .codicon { font-size: 14px; color: var(--gold); } .planhint .codicon-info { color: var(--blue); } .planhint.stop .codicon { color: var(--red); }
@@ -306,7 +306,7 @@ body.focus-mode :is(#activity, #sidebar, #list, #inspector, #panel, .sash) { dis
 .chip.hint { border-style: dashed; padding: 0 2px 0 0; background: none; } .chip.hint .take { display: inline-flex; align-items: center; gap: 4px; height: 100%; padding: 0 6px 0 3px; } .chip.hint .take:hover { color: var(--accent); }
 .hintline { display: flex; align-items: center; gap: 8px; min-height: 22px; } .hintline .chips { flex: none; max-width: 45%; } .planrow.off .hintline { opacity: .55; }
 label.planrow { cursor: default; } .dialog label.planrow input[type=checkbox] { margin-top: 4px; }
-.taxhead { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; } .taxhead select { flex: none; min-width: 110px; } .taxhead .chips { flex-wrap: wrap; overflow: auto; max-height: 92px; }
+.taxhead { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; } .taxhead select { flex: none; width: auto; min-width: 110px; margin: 0; } .taxhead .chips { flex-wrap: wrap; overflow: auto; max-height: 92px; }
 .pickchip { height: 24px; padding: 0 9px 0 6px; gap: 5px; color: var(--soft); } .pickchip.on { color: var(--text); border-color: var(--accent); background: var(--pick); }
 .planempty { padding: 26px 16px; color: var(--soft); text-align: center; } .btn.slim { min-height: 22px; padding: 1px 9px; }
 
@@ -322,7 +322,8 @@ label.planrow { cursor: default; } .dialog label.planrow input[type=checkbox] { 
 .facts dl { align-items: center; grid-template-columns: minmax(62px, max-content) minmax(0, 1fr); } .facts dt { max-width: 110px; } .facts dd { display: flex; align-items: center; min-width: 0; min-height: 24px; }
 .facts .value { flex: 0 1 auto; min-width: 0; text-align: left; padding: 2px 5px; margin-left: -5px; border-radius: 3px; overflow-wrap: anywhere; } .facts .value:hover { background: var(--hover); }
 .facts dd .tool { flex: none; width: 22px; height: 22px; } .facts .inline { flex: 1; min-width: 0; margin-left: -5px; } .facts .inline input { width: 100%; height: 24px; padding: 0 5px; }
-.dialog select { width: 100%; margin-top: 10px; }
+/* Bewusst schwach, damit Auswahlfelder in Zeilen ihre eigene Breite behalten */
+:where(.dialog) select { width: 100%; margin-top: 10px; }
 
 /* PDF-Seiten */
 .dialog.pagesdialog { width: min(980px, 95vw); height: 86vh; } .pagetools { margin: 0 0 12px; }

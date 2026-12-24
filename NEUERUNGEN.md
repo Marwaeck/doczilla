@@ -1,5 +1,8 @@
 # Neuerungen
 
+## 0.6.1
+- Behoben: Im Dialog „Steuerjahr auswerten“ waren die Knöpfe für Kategorien und Tags nicht zu sehen
+
 ## 0.6.0
 - DocZilla fürs iPhone, ohne App Store: Der Mac stellt eine eigene Oberfläche im Heimnetz bereit, die sich als Symbol auf den Home-Bildschirm legen lässt. Anfangs ausgeschaltet, zu finden unter Einstellungen, iPhone
 - Belege scannen: Blatt erkennen, zuschneiden, geradeziehen und aufhellen, mehrere Seiten in ein PDF. Die Texterkennung läuft danach auf dem Mac

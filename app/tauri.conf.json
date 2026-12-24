@@ -1,6 +1,6 @@
 {
   "productName": "DocZilla",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "identifier": "de.doczilla.app",
   "build": { "frontendDist": "../ui" },
   "app": {
