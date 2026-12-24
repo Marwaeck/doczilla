@@ -42,7 +42,7 @@
   <nav aria-label="Fußzeile">
     <a href="{{ '/installation/' | relative_url }}">Installation</a>
     <a href="{{ '/datenschutz/' | relative_url }}">Datenschutz</a>
-    <a href="{{ '/impressum/' | relative_url }}">Impressum</a>
+    {% if site.betreiber.name != "" %}<a href="{{ '/impressum/' | relative_url }}">Impressum</a>{% endif %}
   </nav>
 </footer>
 <script src="{{ '/js/doczilla.js' | relative_url }}" defer></script>

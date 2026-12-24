@@ -2,9 +2,11 @@
 title: Datenschutz
 permalink: /datenschutz/
 ---
+{% if site.betreiber.name != "" %}
 ## Verantwortlich
 
 {% include angaben.html %}
+{% endif %}
 
 ## Diese Homepage
 

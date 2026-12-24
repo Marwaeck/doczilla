@@ -10,7 +10,7 @@ repo: https://github.com/Marwaeck/doczilla
 # false, falls nur Homepage und Downloads öffentlich sind und der Quellcode privat bleibt
 quellcode_offen: true
 
-# Angaben für Impressum und Datenschutz. Solange etwas fehlt, zeigen beide Seiten einen deutlichen Hinweis.
+# Angaben für Impressum und Datenschutz. Solange der Name fehlt, gibt es keine Impressumsseite.
 betreiber:
   name: ""
   strasse: ""
