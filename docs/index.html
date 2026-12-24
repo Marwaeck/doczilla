@@ -1,0 +1,110 @@
+---
+art: start
+---
+{% assign app = site.data.app %}{% capture laden %}{{ site.repo }}/releases/download/v{{ app.version }}/{{ app.datei }}{% endcapture %}
+<section class="held">
+  <div class="tier">
+    <div class="oberkiefer">
+      <span class="auge" aria-hidden="true"></span>
+      <h1>Alles finden.<br>Nichts verschieben.</h1>
+      <p>DocZilla ordnet die Dokumente auf deinem Mac nach Kategorien, Tags und eigenen Ordnern. Die Dateien selbst bleiben genau dort, wo sie liegen.</p>
+      <p class="laden"><a class="knopf" href="{{ laden }}">DocZilla {{ app.version }} laden</a>
+        <span>{{ app.groesse }}, für Macs mit Apple-Chip ab macOS {{ app.macos }}.<br><a href="{{ '/installation/' | relative_url }}">Beim ersten Öffnen warnt macOS</a></span></p>
+      <svg class="zaehne" viewBox="0 0 90 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h90L85 10 80 0 75 10 70 0 65 10 60 0 55 10 50 0 45 10 40 0 35 10 30 0 25 10 20 0 15 10 10 0 5 10Z"/></svg>
+    </div>
+    <img class="beute" src="{{ '/bilder/uebersicht.webp' | relative_url }}" width="2400" height="1474" alt="DocZilla mit dem eigenen Ordner Lindenstraße 8, einer geöffneten Stromrechnung und ihren Eigenschaften" fetchpriority="high">
+    <div class="unterkiefer"></div>
+  </div>
+</section>
+
+<section class="vergleich" aria-labelledby="vergleich-titel">
+  <h2 id="vergleich-titel">Ordne um, so oft du willst. Links ändert sich nichts.</h2>
+  <div class="paar">
+    <div class="platte">
+      <h3>Auf deiner Festplatte</h3>
+      <ul>{% for d in site.data.beispiel %}<li><span>{{ d.ort }}/</span>{{ d.name }}</li>{% endfor %}</ul>
+    </div>
+    <div class="sicht">
+      <h3>In DocZilla</h3>
+      <div class="schalter" role="group" aria-label="Dokumente ordnen nach">
+        <button type="button" data-zeige="kategorie" aria-pressed="true">Kategorie</button>
+        <button type="button" data-zeige="tag" aria-pressed="false">Tag</button>
+        <button type="button" data-zeige="jahr" aria-pressed="false">Jahr</button>
+      </div>
+      <div aria-live="polite">
+      {% include ordnung.html feld="kategorie" sichtbar=true %}
+      {% include ordnung.html feld="tag" %}
+      {% include ordnung.html feld="jahr" %}
+      </div>
+    </div>
+  </div>
+  <p class="neben">Willst du Originale doch einmal an einen gemeinsamen Ort legen, zeigt dir DocZilla vorher jeden einzelnen Schritt. Verschoben wird erst nach deiner Bestätigung, und du kannst jede Datei zurücklegen.</p>
+</section>
+
+<section class="galerie" id="funktionen">
+  <div class="text">
+    <h2>Sehen, was drin ist</h2>
+    <p>PDF, Word, Tabellen, Fotos, E-Mails, Code: DocZilla zeigt den Inhalt, ohne ein anderes Programm zu öffnen. Mehrere Dokumente liegen in Tabs oder nebeneinander. Die Suche liest auch gescannte Seiten.</p>
+  </div>
+  <img src="{{ '/bilder/galerie.webp' | relative_url }}" width="2200" height="1375" loading="lazy" alt="Galerie mit Vorschaubildern von Rechnungen, Fotos, Tabellen und E-Mails">
+</section>
+
+<section class="regeln">
+  <div class="text">
+    <h2>Einmal festlegen, dann läuft es</h2>
+    <p class="satz">Steht im Inhalt <b>Stadtwerke</b>, dann setze die Kategorie <b>Rechnungen</b>, vergib den Tag <b>Wohnung</b> und zeige die Datei im Ordner <b>Lindenstraße 8</b>.</p>
+    <p>So lesen sich Regeln in DocZilla. Während du sie schreibst, siehst du, welche Dateien sie treffen. Was du von Hand festlegst, geht immer vor.</p>
+  </div>
+  <img src="{{ '/bilder/regel.webp' | relative_url }}" width="1118" height="1234" loading="lazy" alt="Regel-Editor mit einer Bedingung, drei Aktionen und den zwei zutreffenden Dateien">
+</section>
+
+<section class="geld">
+  <figure class="post">
+    <img src="{{ '/bilder/e-mail.webp' | relative_url }}" width="1900" height="1188" loading="lazy" alt="E-Mail im dunklen Design, daneben der geöffnete PDF-Anhang">
+    <figcaption><h2>Anhänge gehören dazu</h2><p>DocZilla liest dein Postfach aus Apple Mail und zeigt PDFs aus E-Mails wie jede andere Datei. Am Postfach selbst ändert die App nichts.</p></figcaption>
+  </figure>
+  <figure class="steuer">
+    <img src="{{ '/bilder/steuerjahr.webp' | relative_url }}" width="1500" height="1164" loading="lazy" alt="Steuerjahr 2026 mit acht Belegen, Datum und Betrag">
+    <figcaption><h2>Das Steuerjahr in einem PDF</h2><p>Absender, Datum und Betrag liest DocZilla aus deinen Rechnungen. Am Ende des Jahres bekommst du eine Übersicht als PDF und auf Wunsch alle Belege als ZIP. Prüfe die Beträge, bevor du sie weitergibst.</p></figcaption>
+  </figure>
+</section>
+
+<section class="iphone" id="iphone">
+  <div class="text">
+    <h2>Das iPhone wird zum Scanner</h2>
+    <p>Beleg fotografieren, zuschneiden, an den Mac schicken. Du brauchst dafür keine App aus dem App Store: Dein Mac stellt die Oberfläche im eigenen WLAN bereit, du koppelst das iPhone per QR-Code. Suchen und ansehen kannst du deine Dokumente dort auch.</p>
+    <p>Der Zugang ist anfangs ausgeschaltet.</p>
+  </div>
+  <div class="telefone">
+    <img src="{{ '/bilder/iphone-scan.webp' | relative_url }}" width="700" height="1174" loading="lazy" alt="Beleg mit erkannten Kanten in der Kamera">
+    <img src="{{ '/bilder/iphone-seiten.webp' | relative_url }}" width="700" height="1174" loading="lazy" alt="Zwei gescannte Seiten vor dem Senden an den Mac">
+    <img src="{{ '/bilder/iphone-liste.webp' | relative_url }}" width="700" height="1174" loading="lazy" alt="Liste der Dokumente auf dem iPhone">
+  </div>
+</section>
+
+<section class="weiteres">
+  <h2>Was sonst noch drinsteckt</h2>
+  <dl>
+    <div><dt>Fristen</dt><dd>Trage ein Datum ein, zum Beispiel für eine Kündigung. Der Mac erinnert dich daran, auch wenn DocZilla nicht läuft.</dd></div>
+    <div><dt>Vorschläge</dt><dd>Kategorie und Tags schlägt die App nach deiner bisherigen Ordnung vor. Gelernt wird nur auf deinem Mac.</dd></div>
+    <div><dt>Eigene Felder</dt><dd>Vertragsnummer, Garantie bis, Kundennummer: Lege an, was du brauchst, und suche danach.</dd></div>
+    <div><dt>PDF-Seiten</dt><dd>Ordnen, drehen, trennen, zusammenfügen. Es entsteht immer eine neue Datei.</dd></div>
+    <div><dt>Verknüpfungen</dt><dd>Vertrag, Rechnung und Kündigung finden zueinander. Ähnliche Dokumente zeigt DocZilla von selbst.</dd></div>
+    <div><dt>Prüfung</dt><dd>Ein Klick vergleicht die Datenbank mit deiner Festplatte und meldet, was fehlt oder sich verändert hat.</dd></div>
+  </dl>
+</section>
+
+<section class="bleibt">
+  <h2>Was deinen Mac verlässt</h2>
+  <table>
+    <tr><th scope="row">Deine Dokumente</th><td><b>Nichts.</b> Es gibt kein Konto, keine Cloud und keine Auswertung.</td></tr>
+    <tr><th scope="row">Suche nach Updates</th><td>DocZilla fragt bei GitHub nach einer neuen Version. Das lässt sich ausschalten.</td></tr>
+    <tr><th scope="row">iPhone</th><td>Nur wenn du es koppelst, verschlüsselt und nur in deinem eigenen Netz.</td></tr>
+  </table>
+</section>
+
+<section class="ende">
+  <h2>Lass ihn an deine Ablage.</h2>
+  <a class="knopf" href="{{ laden }}">DocZilla {{ app.version }} laden</a>
+  <p>Lies vorher kurz, <a href="{{ '/installation/' | relative_url }}">wie die Installation geht</a>. macOS warnt beim ersten Öffnen.</p>
+</section>

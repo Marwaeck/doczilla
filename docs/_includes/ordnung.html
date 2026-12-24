@@ -1,0 +1,9 @@
+{%- comment -%} Eine Sortierung der Beispieldokumente. Parameter: feld, sichtbar {%- endcomment -%}
+{%- assign gruppen = site.data.beispiel | group_by: include.feld -%}
+{%- if include.feld == "jahr" -%}{%- assign gruppen = gruppen | sort: "name" | reverse -%}{%- endif -%}
+<div class="ordnung" id="ordnung-{{ include.feld }}" data-ordnung="{{ include.feld }}"{% unless include.sichtbar %} hidden{% endunless %}>
+{%- for gruppe in gruppen %}
+  <h4 data-farbe="{{ gruppe.name }}">{{ gruppe.name }}</h4>
+  <ul>{% for d in gruppe.items %}<li>{{ d.name }}</li>{% endfor %}</ul>
+{%- endfor %}
+</div>

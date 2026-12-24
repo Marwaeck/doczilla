@@ -1,0 +1,6 @@
+{% assign b = site.betreiber %}{% if b.name == "" or b.strasse == "" or b.ort == "" or b.email == "" %}
+<p class="fehlt"><b>Hier fehlen noch Angaben.</b> Name, Anschrift und E-Mail-Adresse trägt der Betreiber in <code>docs/_config.yml</code> ein.</p>
+{% else %}
+<p>{{ b.name }}<br>{{ b.strasse }}<br>{{ b.ort }}</p>
+<p>E-Mail: <a href="mailto:{{ b.email }}">{{ b.email }}</a></p>
+{% endif %}

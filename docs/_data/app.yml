@@ -1,0 +1,6 @@
+# Nach jedem Release anpassen. Der Link zeigt immer auf genau diese Fassung und bleibt deshalb auch später gültig.
+version: "0.6.0"
+datei: DocZilla-0.6.0.tar.gz
+groesse: 13 MB
+sha256: 22937b83b015edcfe2fe619fc189801504454a0cd468f13d9ca8891701c28518
+macos: "13"

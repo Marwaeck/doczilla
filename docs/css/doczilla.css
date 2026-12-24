@@ -1,0 +1,139 @@
+/* Orange und Papier kommen vom Icon, Schiefer und Flaschengrün aus der App. */
+@font-face { font-family: "Dela Gothic One"; src: url("../schriften/dela-gothic-one.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Schibsted Grotesk"; src: url("../schriften/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+:root {
+  --orange: #d9572b; --papier: #f4efe3; --knick: #f0b8a2; --tinte: #1d2b2a; --leise: #51615f;
+  --grund: #e9eeed; --flaeche: #fff; --linie: #cbd5d3; --gruen: #2b6a57; --nacht: #151c1e;
+  --rand: clamp(1.15rem, 5vw, 5.5rem); --luft: clamp(4.5rem, 10vw, 9rem);
+  --plakat: "Dela Gothic One", "Arial Black", sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--grund); color: var(--tinte); font: 400 1.125rem/1.6 "Schibsted Grotesk", system-ui, sans-serif; overflow-x: hidden; }
+img, svg { display: block; max-width: 100%; height: auto; }
+h1, h2 { font-family: var(--plakat); font-weight: 400; line-height: 1.12; margin: 0; text-wrap: balance; }
+h2 { font-size: clamp(1.65rem, 3.5vw, 2.9rem); }
+p { margin: 1rem 0 0; max-width: 62ch; text-wrap: pretty; }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--gruen); outline-offset: 3px; }
+[hidden] { display: none !important; }
+.sprung { position: absolute; left: 1rem; top: -4rem; z-index: 9; padding: .5rem 1rem; background: var(--tinte); color: #fff; }
+.sprung:focus { top: 1rem; }
+.knopf { display: inline-block; padding: .85rem 1.4rem; background: var(--tinte); color: #fff; font-weight: 650; line-height: 1.3; text-decoration: none; border-radius: 4px; }
+.knopf:hover { background: var(--gruen); }
+
+/* Kopf */
+.kopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 2rem; padding: 1.1rem var(--rand); }
+.start .kopf, .start .held { background: var(--orange); }
+.start .kopf { color: #1a0f0a; }
+.marke { display: inline-flex; align-items: center; gap: .6rem; font: 400 1.25rem/1 var(--plakat); text-decoration: none; }
+.marke svg { width: 1.35rem; }
+.kopf nav { display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; font-size: 1rem; font-weight: 550; }
+.kopf nav a { text-decoration: none; padding: .3rem 0; }
+.kopf nav a:hover { text-decoration: underline; }
+
+/* Das Tier: Die Startseite steckt im Maul des Icons */
+.held { padding: clamp(1rem, 2.5vw, 2.2rem) 0 clamp(3rem, 6vw, 5.5rem) var(--rand); overflow: hidden; }
+.tier { --kiefer: clamp(1.4rem, 8vw, 8.5rem); --zahn: clamp(1.5rem, 4.6vw, 4.6rem); position: relative; max-width: 84rem; margin: 0 auto; }
+.oberkiefer, .unterkiefer { position: relative; width: calc(100% - var(--rand)); background: var(--papier); }
+.oberkiefer { --ecke: clamp(3rem, 11vw, 10rem); z-index: 2; padding: clamp(2.2rem, 5vw, 4.5rem) var(--ecke) clamp(1.8rem, 3.4vw, 3rem) var(--kiefer);
+  background: linear-gradient(225deg, transparent calc(var(--ecke) * .7071), var(--papier) calc(var(--ecke) * .7071 + .5px)); border-radius: 10px 0 0 0; }
+.oberkiefer::before { content: ""; position: absolute; top: 0; right: 0; width: var(--ecke); height: var(--ecke); background: var(--knick); clip-path: polygon(0 0, 100% 100%, 0 100%); }
+.auge { position: absolute; right: clamp(3rem, 8vw, 8.5rem); top: clamp(3.4rem, 14vw, 13.5rem); width: clamp(2.2rem, 8.5vw, 8rem); aspect-ratio: 1; border-radius: 50%; background: var(--orange); }
+.held h1 { font-size: clamp(1.75rem, 5.1vw, 4.5rem); line-height: 1.08; letter-spacing: -.01em; }
+.held h1 + p { max-width: 34em; font-size: clamp(1.08rem, 1.5vw, 1.3rem); line-height: 1.5; }
+.laden { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin-top: 1.6rem; max-width: none; }
+.laden span { font-size: .95rem; line-height: 1.45; color: #45504d; }
+.zaehne { position: absolute; left: var(--kiefer); top: calc(100% - 1px); width: calc(100% - var(--kiefer)); height: var(--zahn); fill: var(--papier); }
+.beute { position: relative; z-index: 1; width: calc(100% - var(--kiefer) - 1.5rem); max-width: none; margin: 1rem 0 0 calc(var(--kiefer) + 1.5rem); border-radius: 10px; box-shadow: 0 1.2rem 3rem rgba(70, 18, 0, .38); }
+.tier::before { content: ""; position: absolute; left: 0; top: 2rem; bottom: 1px; width: var(--kiefer); background: var(--papier); }
+.unterkiefer { z-index: 2; height: clamp(2.4rem, 6vw, 5.5rem); margin-top: calc(clamp(1rem, 3vw, 2.5rem) * -1); border-radius: 0 0 10px 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .oberkiefer { animation: biss .55s .25s cubic-bezier(.6, 0, .9, .5) backwards; }
+  .beute { animation: ruck .28s .8s ease-out; }
+}
+@keyframes biss { from { transform: translateY(-3.2rem); } }
+@keyframes ruck { 30% { transform: translateY(.45rem); } }
+
+/* Gegenüberstellung */
+main > section:not(.held) { padding: var(--luft) var(--rand) 0; max-width: calc(84rem + 2 * var(--rand)); margin: 0 auto; }
+.vergleich h2 { max-width: 20em; }
+.paar { display: grid; grid-template-columns: 1.1fr 1fr; margin-top: clamp(2rem, 4vw, 3.2rem); font-size: 1rem; line-height: 1.45; }
+.paar > div { padding: clamp(1.2rem, 2.6vw, 2.2rem); min-width: 0; }
+.paar h3 { margin: 0 0 1.2rem; font-size: 1.1rem; line-height: 1.8rem; }
+.paar ul { list-style: none; margin: 0; padding: 0; }
+.paar li { overflow-wrap: anywhere; }
+.platte { background: #dbe3e1; }
+.platte li { padding: .62rem 0; border-top: 1px solid #c3cfcc; }
+.platte li span { color: #4c5c59; }
+.sicht { background: var(--flaeche); min-height: 33rem; }
+.sicht h3 { float: left; }
+.schalter { display: flex; justify-content: flex-end; gap: .25rem; margin-bottom: 1.2rem; }
+.schalter button { font: inherit; font-weight: 550; color: var(--tinte); background: none; border: 1px solid var(--linie); border-radius: 4px; padding: .15rem .8rem; cursor: pointer; }
+.schalter button:hover { border-color: var(--gruen); }
+.schalter button[aria-pressed="true"] { background: var(--gruen); border-color: var(--gruen); color: #fff; }
+.ordnung { clear: both; }
+.ordnung h4 { --farbe: #71807e; margin: 1.1rem 0 .2rem; padding-left: .7rem; border-left: 5px solid var(--farbe); font-size: 1rem; line-height: 1.35; }
+.ordnung li { padding: .38rem 0 .38rem calc(.7rem + 5px); }
+[data-farbe="Rechnungen"] { --farbe: #b57d0c !important; } [data-farbe="Verträge"] { --farbe: #2c6fb3 !important; } [data-farbe="Belege"] { --farbe: #a93b6c !important; }
+[data-farbe="Wohnung"] { --farbe: #5c7f22 !important; } [data-farbe="Steuer 2026"] { --farbe: #7150b0 !important; } [data-farbe="Kündbar"] { --farbe: #c5601a !important; }
+.neben { margin-top: 1.6rem; color: var(--leise); }
+
+/* Bilder der App */
+.galerie img, .regeln img, .geld img { border-radius: 8px; box-shadow: 0 0 0 1px rgba(29, 43, 42, .12), 0 1rem 2.6rem rgba(29, 43, 42, .16); }
+.galerie .text { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1rem 4rem; align-items: start; }
+.galerie .text p { margin: 0; }
+.galerie img { margin-top: clamp(1.8rem, 4vw, 3rem); width: 100%; }
+.regeln { display: grid; grid-template-columns: 1.15fr 1fr; gap: clamp(2rem, 6vw, 6rem); align-items: center; }
+.satz { font-size: clamp(1.25rem, 2.1vw, 1.7rem); line-height: 1.62; margin: 1.6rem 0; }
+.satz b { font-weight: 600; padding: .06em .28em; background: var(--flaeche); border: 1px solid var(--linie); border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.geld { display: grid; grid-template-columns: 1.35fr 1fr; gap: clamp(2rem, 5vw, 5rem); align-items: end; }
+.geld figure { margin: 0; }
+.geld h2 { font-size: clamp(1.45rem, 2.4vw, 2rem); margin-top: 1.8rem; }
+.geld .steuer { padding-top: 6rem; }
+.geld figcaption { min-height: 15rem; }
+
+/* iPhone */
+main > section.iphone { max-width: none; margin-top: var(--luft); padding-top: clamp(3rem, 7vw, 6rem); padding-bottom: 0; background: var(--nacht); color: #dbe5e3; display: grid; grid-template-columns: minmax(16rem, 1fr) 1.9fr; gap: clamp(2rem, 5vw, 5rem); align-items: center; overflow: hidden; }
+.iphone p { color: #b3c3c0; }
+.telefone { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(.6rem, 1.8vw, 1.8rem); align-self: end; }
+.telefone img { border-radius: clamp(12px, 2vw, 26px) clamp(12px, 2vw, 26px) 0 0; border: 1px solid #3a4b4e; border-bottom: 0; }
+
+/* Listen */
+.weiteres dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 clamp(2rem, 6vw, 6rem); margin: clamp(1.6rem, 3vw, 2.6rem) 0 0; }
+.weiteres dl div { padding: 1.1rem 0; border-top: 1px solid var(--linie); }
+.weiteres dt { font-weight: 700; } .weiteres dd { margin: .15rem 0 0; color: var(--leise); }
+.bleibt table { margin-top: clamp(1.6rem, 3vw, 2.6rem); border-collapse: collapse; width: 100%; }
+.bleibt th, .bleibt td { text-align: left; vertical-align: top; padding: 1.1rem 0; border-top: 1px solid var(--linie); }
+.bleibt th { width: 32%; padding-right: 2rem; font-weight: 700; }
+main > section.ende { max-width: none; margin-top: var(--luft); padding-top: clamp(3rem, 6vw, 5rem); padding-bottom: clamp(3rem, 6vw, 5rem); background: var(--orange); color: #1a0f0a; }
+.ende > * { display: block; width: fit-content; }
+.ende h2 { font-size: clamp(1.9rem, 5vw, 4.2rem); color: var(--papier); margin-bottom: 1.8rem; }
+.fuss { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; padding: 1.6rem var(--rand); font-size: 1rem; }
+.fuss p { margin: 0; } .fuss nav { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; }
+
+/* Textseiten */
+.text .kopf { border-bottom: 6px solid var(--orange); }
+.blatt { max-width: 46rem; margin: 0 auto; padding: clamp(2.5rem, 6vw, 5rem) var(--rand) var(--luft); box-sizing: content-box; }
+.blatt h1 { font-size: clamp(1.9rem, 5vw, 3.2rem); margin-bottom: 1.6rem; overflow-wrap: break-word; }
+.blatt h2 { font: 700 1.4rem/1.3 "Schibsted Grotesk", system-ui, sans-serif; margin: 2.8rem 0 0; }
+.blatt li { margin: .7rem 0; padding-left: .3rem; }
+.blatt ol li::marker { font-weight: 700; }
+.blatt pre { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 4px; padding: .9rem 1rem; overflow-x: auto; font-size: .92rem; }
+.blatt code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .92em; overflow-wrap: anywhere; } .blatt pre code { overflow-wrap: normal; }
+.fehlt { padding: 1rem 1.2rem; background: #ffe5b8; border-left: 6px solid var(--orange); }
+
+@media (max-width: 860px) {
+  .paar, .regeln, .geld, .galerie .text, .weiteres dl, main > section.iphone { grid-template-columns: minmax(0, 1fr); }
+  .sicht { min-height: 34rem; }
+  .geld .steuer { padding-top: 0; } .geld figcaption { min-height: 0; }
+  /* Auf kleinen Geräten zeigt das Maul nur den lesbaren Teil des Fensters und lässt den Rest hinauslaufen. */
+  .beute { width: 46rem; }
+  .auge { top: clamp(3.6rem, 13vw, 6rem); right: 1.2rem; }
+}
+@media (max-width: 480px) {
+  .kopf nav { gap: .1rem 1.1rem; }
+  .sicht h3 { float: none; margin-bottom: .6rem; } .schalter { justify-content: flex-start; }
+  .bleibt th, .bleibt td { display: block; width: auto; } .bleibt td { border: 0; padding-top: 0; } .bleibt th { padding-bottom: .1rem; }
+}

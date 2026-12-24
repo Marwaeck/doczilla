@@ -1,0 +1,7 @@
+# Erfundene Dokumente für die Gegenüberstellung auf der Startseite
+- { name: "Stadtwerke Jahresabrechnung 2026.pdf", ort: "Dokumente/Rechnungen", kategorie: Rechnungen, tag: Wohnung, jahr: "2026" }
+- { name: "Notebook Technikhaus.pdf", ort: "Downloads", kategorie: Rechnungen, tag: "Steuer 2026", jahr: "2026" }
+- { name: "Mietvertrag Lindenstraße 8.pdf", ort: "Dokumente/Verträge", kategorie: Verträge, tag: Wohnung, jahr: "2024" }
+- { name: "Bahnfahrkarte.png", ort: "Schreibtisch", kategorie: Belege, tag: "Steuer 2026", jahr: "2026" }
+- { name: "Handyvertrag Funkwerk.pdf", ort: "Downloads", kategorie: Verträge, tag: Kündbar, jahr: "2025" }
+- { name: "Haftpflicht Police.pdf", ort: "Dokumente/Versicherung", kategorie: Verträge, tag: Kündbar, jahr: "2025" }

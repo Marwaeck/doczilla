@@ -1,0 +1,23 @@
+# Homepage von DocZilla. GitHub Pages baut sie selbst aus diesem Ordner (Branch main, Ordner /docs).
+# Ansehen auf dem Mac: cd docs && jekyll serve
+title: DocZilla
+description: Mac-App, die deine Dokumente nach Kategorien, Tags und eigenen Ordnern ordnet. Die Dateien bleiben, wo sie sind.
+lang: de
+url: https://marwaeck.github.io
+baseurl: /doczilla
+
+repo: https://github.com/Marwaeck/doczilla
+# false, falls nur Homepage und Downloads öffentlich sind und der Quellcode privat bleibt
+quellcode_offen: true
+
+# Angaben für Impressum und Datenschutz. Solange etwas fehlt, zeigen beide Seiten einen deutlichen Hinweis.
+betreiber:
+  name: ""
+  strasse: ""
+  ort: ""
+  email: ""
+
+exclude: [README.md]
+defaults:
+  - scope: { path: "" }
+    values: { layout: seite }
