@@ -1,5 +1,17 @@
 # DocZilla
 
+**Alles finden. Nichts verschieben.**
+
+DocZilla ordnet die Dokumente auf deinem Mac nach Kategorien, Tags und eigenen Ordnern. Die Dateien selbst bleiben genau dort, wo sie liegen.
+
+[Homepage](https://marwaeck.github.io/doczilla/) | [Herunterladen](https://github.com/Marwaeck/doczilla/releases/latest) | [Installation](https://marwaeck.github.io/doczilla/installation/)
+
+![DocZilla mit einem eigenen Ordner, einer geöffneten Rechnung und ihren Eigenschaften](docs/bilder/uebersicht.webp)
+
+Für Macs mit Apple-Chip ab macOS 13. Beim ersten Öffnen warnt macOS, weil DocZilla nicht bei Apple angemeldet ist. Die Installationsseite erklärt, was dann zu tun ist.
+
+## Für Entwickler
+
 Mac-App, die lokale Dateien an einem Ort zeigt und ordnet, ohne die Originale anzufassen. Kern in Rust, Fenster über Tauri 2, Oberfläche ohne Framework.
 
 - `core/`: Einlesen, Regeln, Suche, E-Mail-Anhänge, Vorschau, Datenbankprüfung. Selbsttests: `cargo test`
