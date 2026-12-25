@@ -29,6 +29,8 @@ Die zentrale Ablage (`core/src/engine/filing.rs`, `ui/js/filing.js`) ist anfangs
 
 Rechnungsdaten liest `core/src/invoice.rs` aus dem erfassten Text, `core/src/engine/bills.rs` speichert sie und berechnet die Erinnerungen, `core/src/overview.rs` schreibt das PDF. Mitteilungen plant `app/src/remind.rs`, bei `--data` nur mit gesetzter Variable `DOCZILLA_MITTEILUNGEN`.
 
+Abgewählte Dateitypen (`core/src/engine/types.rs`) behalten ihren Eintrag mit `files.missing = 3`. Sie werden weder gelesen noch gezeigt und kommen beim Anwählen samt Zuordnungen zurück.
+
 Absender und Datum aller übrigen Dokumente liest `core/src/letter.rs`. Eigene Angaben stehen in `file_meta` und gehen vor, die Rangfolge steht in `core/src/engine/facts.rs`, ebenso eigene Felder und Verknüpfungen. PDF-Seiten stellt `core/src/pages.rs` neu zusammen, geschrieben wird nur in Dateien, die es noch nicht gibt. Beim Zusammenstellen entfallen Lesezeichen und eingebettete Anhänge, beim reinen Drehen bleiben sie.
 
 ## iPhone

@@ -8,6 +8,7 @@ import { startPages } from './pages.js';
 import { fill } from './glimpse.js';
 import { reviewSuggestions } from './suggest.js';
 import { taxExport } from './tax.js';
+import { hideExt, openTypes } from './types.js';
 
 const PAGE = 100;
 let rows = new Map(); // Position -> Zeile
@@ -70,7 +71,7 @@ export function drawHead() {
   const q = S.query, active = q.kinds.length || q.categories.length || q.tags.length || q.days || q.senders.length || q.day_from || q.day_to;
   const filter = (text, isOn, run, clear) => h('button.filter' + (isOn ? '.on' : ''), { onclick: run }, text, isOn ? h('span', { title: 'Filter entfernen', onclick: (e) => { e.stopPropagation(); clear(); act.setScope(q.scope, q.id); } }, icon('close')) : icon('chevron-down'));
   const toggle = (list, value) => { const at = q[list].indexOf(value); if (at < 0) q[list].push(value); else q[list].splice(at, 1); act.setScope(q.scope, q.id); };
-  const pick = (placeholder, list, items) => quickPick({ placeholder, multi: true, items: items.map((i) => ({ ...i, on: q[list].includes(i.value), run: () => toggle(list, i.value) })) });
+  const pick = (placeholder, list, items) => quickPick({ placeholder, multi: true, items: items.map((i) => ({ ...i, on: q[list].includes(i.value), run: i.run || (() => toggle(list, i.value)) })) });
   const names = (list, source) => q[list].map((id) => byId(source, id)?.name).filter(Boolean).join(', ');
   const head = [h('div.listhead', h('h1.cut', title()), h('span.count.num', number(total)), h('span.grow'),
     q.scope === 'unsorted' && total ? h('button.btn.slim', { onclick: reviewSuggestions }, 'Vorschläge') : null,
@@ -83,7 +84,7 @@ export function drawHead() {
   h('div.filters',
     filter(q.senders.length > 1 ? `${q.senders.length} Absender` : q.senders[0] || 'Absender', q.senders.length, filterSender, () => { q.senders = []; }),
     filter(q.day_from || q.day_to ? rangeText(q.day_from, q.day_to) : 'Jahr', q.day_from || q.day_to, filterDay, () => { q.day_from = q.day_to = null; }),
-    filter(q.kinds.length ? q.kinds.map(act.kindName).join(', ') : 'Art', q.kinds.length, () => pick('Nach Art filtern', 'kinds', Object.entries(KINDS).filter(([k]) => S.data.kinds[k]).map(([value, [text]]) => ({ value, text, kind: value, detail: number(S.data.kinds[value]) }))), () => { q.kinds = []; }),
+    filter(q.kinds.length ? q.kinds.map(act.kindName).join(', ') : 'Art', q.kinds.length, () => pick('Nach Art filtern', 'kinds', [...Object.entries(KINDS).filter(([k]) => S.data.kinds[k]).map(([value, [text]]) => ({ value, text, kind: value, detail: number(S.data.kinds[value]) })), { text: 'Dateitypen abwählen …', icon: 'settings-gear', run: openTypes }]), () => { q.kinds = []; }),
     filter(names('categories', 'categories') || 'Kategorie', q.categories.length, () => pick('Nach Kategorie filtern', 'categories', S.data.categories.map((c) => ({ value: c.id, text: c.name, color: c.color, rider: true }))), () => { q.categories = []; }),
     filter(names('tags', 'tags') || 'Tags', q.tags.length, () => pick('Dateien müssen alle gewählten Tags haben', 'tags', S.data.tags.map((t) => ({ value: t.id, text: t.name, color: t.color }))), () => { q.tags = []; }),
     filter({ 7: 'Letzte 7 Tage', 30: 'Letzte 30 Tage', 365: 'Letztes Jahr' }[q.days] || 'Geändert', q.days, (e) => menu(e, [[null, 'Jederzeit'], [7, 'Letzte 7 Tage'], [30, 'Letzte 30 Tage'], [365, 'Letztes Jahr']].map(([days, text]) => ({ icon: q.days === days ? 'check' : 'blank', text, run: () => { q.days = days; act.setScope(q.scope, q.id); } }))), () => { q.days = null; })),
@@ -234,7 +235,7 @@ function context(e, i) {
     S.query.scope === 'folder' && { icon: 'close', text: 'Aus diesem Ordner nehmen', run: () => act.assign([...S.selection], { remove_folders: [S.query.id] }, 'Aus Ordner entfernt') },
     { icon: 'star-empty', text: r.favorite ? 'Kein Favorit mehr' : 'Favorit', keys: 'F', run: run(act.toggleFavorite) }, { icon: 'calendar', text: 'Frist …', run: run(act.pickDue) }, { icon: 'organization', text: 'Absender …', run: run(pickSender) }, !one && { icon: 'link', text: 'Miteinander verknüpfen', run: run(linkAll) }, null,
     allPdf() && !r.missing && { icon: 'files', text: one ? 'PDF-Seiten bearbeiten …' : 'PDFs zusammenfügen …', run: run(startPages) },
-    one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(r.path) }, null,
+    one && { icon: 'wand', text: 'Regel aus dieser Datei …', run: () => openTab({ type: 'rule', id: 0, seed: r }) }, one && { icon: 'copy', text: 'Pfad kopieren', run: () => navigator.clipboard.writeText(r.path) }, one && !r.mailbox && { icon: 'eye-closed', text: r.ext ? `Alle .${r.ext}-Dateien ausblenden` : 'Dateien ohne Endung ausblenden', run: () => hideExt(r.ext) }, null,
     S.data.archive && (!r.mailbox || r.attachment_count || !one) && { icon: 'archive', text: one && r.mailbox ? 'Anhänge in Ablage kopieren …' : 'In die Ablage legen …', run: run(fileAway) },
     r.propose && { icon: 'close', text: 'Nicht mehr zur Ablage vorschlagen', run: () => api('filing_refuse', { ids: [...S.selection], on: true }) },
     one && !r.missing && !r.mailbox && { icon: 'move', text: 'Original verschieben …', run: () => act.moveOriginal(r) }]);

@@ -131,6 +131,8 @@ pub fn run(db: &Connection, deep: bool, progress: &dyn Fn(usize, usize)) -> Resu
     let (mut gone, mut moved, mut changed, mut detached) = (vec![], vec![], vec![], 0);
     for k in &known {
         if k.missing == 2 { detached += 1; continue; }
+        // Abgewählter Dateityp
+        if k.missing == crate::engine::types::HIDDEN { continue; }
         if disk.unreadable.iter().any(|dir| crate::is_inside(&k.path, dir)) { continue; }
         match on_disk.get(k.path.as_str()) {
             None => match fresh.get(&(k.inode, k.created)) {

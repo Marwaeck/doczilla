@@ -528,7 +528,7 @@ fn settle(db: &Connection, id: i64, state: &str, note: &str) -> Result<()> {
 fn place(db: &Connection, from: &str, to: &str) -> Result<()> {
     if db.query_row("SELECT NOT EXISTS (SELECT 1 FROM files WHERE path=?1)", [from], |r| r.get(0))? { return Ok(()); }
     db.execute("DELETE FROM files WHERE path=?1", [to])?;
-    db.execute("UPDATE files SET path=?2, missing=0 WHERE path=?1", (from, to))?;
+    db.execute("UPDATE files SET path=?2, missing=CASE missing WHEN 3 THEN 3 ELSE 0 END WHERE path=?1", (from, to))?;
     Ok(())
 }
 
@@ -576,7 +576,7 @@ pub(super) fn mark(db: &Connection, shot: &mut Snapshot) -> Result<()> {
 
 /// Wo liegt die abgelegte Datei jetzt? Im Finder verschobene Dateien kennt die Datenbank am neuen Ort.
 fn whereabouts(db: &Connection, m: &Move) -> Result<Option<String>> {
-    let known: Option<String> = db.query_row("SELECT path FROM files WHERE id=?1 AND inode=?2 AND missing=0", (m.file, m.inode), |r| r.get(0)).optional()?;
+    let known: Option<String> = db.query_row("SELECT path FROM files WHERE id=?1 AND inode=?2 AND missing IN (0, 3)", (m.file, m.inode), |r| r.get(0)).optional()?;
     Ok(known.into_iter().chain([m.target.clone()]).find(|path| Path::new(path).symlink_metadata().is_ok_and(|meta| !meta.is_symlink())))
 }
 

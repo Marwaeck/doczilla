@@ -1,5 +1,9 @@
 # Neuerungen
 
+## 0.7.0
+- Dateitypen abwählen, ganze Arten wie Video oder einzelne Endungen wie .psd: unter Einstellungen, Dateitypen oder im Kontextmenü einer Datei. Abgewählte Dateien erscheinen nirgends mehr, bleiben aber unverändert an ihrem Ort. Tags, Kategorien und Notizen kommen beim Anwählen zurück
+- Behoben: Verschwand eine Datei, die nur ein eigenes Feld oder eine Verknüpfung hatte, gingen diese Angaben verloren
+
 ## 0.6.1
 - Behoben: Im Dialog „Steuerjahr auswerten“ waren die Knöpfe für Kategorien und Tags nicht zu sehen
 - Verständlichere Meldung, wenn GitHub beim Suchen nach Updates nicht erreichbar ist

@@ -19,6 +19,7 @@ mod facts;
 mod filing;
 mod suggest;
 mod tax;
+pub mod types;
 
 /// Gilt in SQL für alles, was nicht aus Apple Mail stammt
 const NOT_MAILBOX: &str = "instr(path, '/Library/Mail/') = 0";
@@ -267,21 +268,24 @@ impl Engine {
         struct Known { id: i64, inode: i64, created: i64, size: i64, modified: i64, missing: i64, cloud: bool }
         let mut db = self.connection()?;
         let tx = db.transaction()?;
+        let hidden = types::Hidden::load(&tx)?;
+        let state_of = |path: &str| if hidden.hides(&kind::ext_of(file_name(path))) { types::HIDDEN } else { 0 };
         let mut known: HashMap<String, Known> = tx.prepare("SELECT path, id, inode, created, size, modified, missing, cloud FROM files")?
             .query_map([], |r| Ok((r.get(0)?, Known { id: r.get(1)?, inode: r.get(2)?, created: r.get(3)?, size: r.get(4)?,
                 modified: r.get(5)?, missing: r.get(6)?, cloud: r.get(7)? })))?.collect::<Result<_, _>>()?;
         let (mut added, mut moved, mut updated, mut removed) = (0, 0, 0, 0);
         let mut fresh = Vec::new();
         for file in result.files {
+            let state = state_of(&file.path);
             match known.remove(&file.path) {
                 None => fresh.push(file),
                 Some(k) if k.size != file.size || k.modified != file.modified || k.cloud != file.cloud => {
-                    tx.execute("UPDATE files SET size=?2, created=?3, modified=?4, inode=?5, cloud=?6, missing=0, hash=NULL, indexed=0 WHERE id=?1",
-                        params![k.id, file.size, file.created, file.modified, file.inode, file.cloud])?;
-                    updated += 1;
+                    tx.execute("UPDATE files SET size=?2, created=?3, modified=?4, inode=?5, cloud=?6, missing=?7, hash=NULL, indexed=0 WHERE id=?1",
+                        params![k.id, file.size, file.created, file.modified, file.inode, file.cloud, state])?;
+                    if state == 0 || k.missing != state { updated += 1; }
                 }
-                Some(k) if k.missing != 0 || k.inode != file.inode => {
-                    tx.execute("UPDATE files SET missing=0, inode=?2, created=?3 WHERE id=?1", params![k.id, file.inode, file.created])?;
+                Some(k) if k.missing != state || k.inode != file.inode => {
+                    tx.execute("UPDATE files SET missing=?4, inode=?2, created=?3 WHERE id=?1", params![k.id, file.inode, file.created, state])?;
                     updated += 1;
                 }
                 _ => {}
@@ -291,28 +295,31 @@ impl Engine {
         let gone: HashMap<i64, (String, i64)> = known.iter().map(|(path, k)| (k.inode, (path.clone(), k.created))).collect();
         for file in fresh {
             let old = gone.get(&file.inode).filter(|(path, created)| *created == file.created && known.contains_key(path)).map(|(path, _)| path.clone());
-            let ext = kind::ext_of(file_name(&file.path));
+            let (ext, state) = (kind::ext_of(file_name(&file.path)), state_of(&file.path));
             if let Some(k) = old.and_then(|path| known.remove(&path)) {
                 let same = k.size == file.size && k.modified == file.modified;
-                tx.execute("UPDATE files SET path=?2, ext=?3, kind=?4, size=?5, modified=?6, cloud=?7, missing=0,
+                tx.execute("UPDATE files SET path=?2, ext=?3, kind=?4, size=?5, modified=?6, cloud=?7, missing=?9,
                     indexed = CASE WHEN ?8 THEN indexed ELSE 0 END, hash = CASE WHEN ?8 THEN hash END WHERE id=?1",
-                    params![k.id, file.path, ext, kind::kind_of(&ext), file.size, file.modified, file.cloud, same])?;
+                    params![k.id, file.path, ext, kind::kind_of(&ext), file.size, file.modified, file.cloud, same, state])?;
                 moved += 1;
             } else {
-                tx.prepare_cached("INSERT INTO files (path, ext, kind, size, created, modified, inode, cloud, added) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?
-                    .execute(params![file.path, ext, kind::kind_of(&ext), file.size, file.created, file.modified, file.inode, file.cloud, now_ms()])?;
-                added += 1;
+                tx.prepare_cached("INSERT INTO files (path, ext, kind, size, created, modified, inode, cloud, added, missing) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?
+                    .execute(params![file.path, ext, kind::kind_of(&ext), file.size, file.created, file.modified, file.inode, file.cloud, now_ms(), state])?;
+                if state == 0 { added += 1; }
             }
         }
         for (path, k) in known {
             if result.unreadable.iter().any(|dir| is_inside(&path, dir)) { continue; }
             // 1: Datei fehlt, 2: Speicherort wurde aus DocZilla entfernt
             let state = if sources.iter().any(|dir| is_inside(&path, dir)) { 1 } else { 2 };
-            if k.missing == state { continue; }
+            // Abgewählte Dateien meldet DocZilla nicht als fehlend.
+            let state = if state == 1 && state_of(&path) == types::HIDDEN { types::HIDDEN } else { state };
+            if k.missing == state && state != types::HIDDEN { continue; }
             let kept: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM file_meta WHERE file=?1) OR EXISTS (SELECT 1 FROM file_tags WHERE file=?1)
-                OR EXISTS (SELECT 1 FROM file_folders WHERE file=?1) OR EXISTS (SELECT 1 FROM invoices WHERE file=?1 AND manual=1)", [k.id], |r| r.get(0))?;
+                OR EXISTS (SELECT 1 FROM file_folders WHERE file=?1) OR EXISTS (SELECT 1 FROM invoices WHERE file=?1 AND manual=1)
+                OR EXISTS (SELECT 1 FROM file_fields WHERE file=?1) OR EXISTS (SELECT 1 FROM relations WHERE a=?1 OR b=?1)", [k.id], |r| r.get(0))?;
             if kept { tx.execute("UPDATE files SET missing=?2 WHERE id=?1", (k.id, state))?; } else { tx.execute("DELETE FROM files WHERE id=?1", [k.id])?; }
-            removed += 1;
+            if k.missing != types::HIDDEN { removed += 1; }
         }
         let changed = added + moved + updated + removed > 0;
         if changed {
@@ -681,6 +688,8 @@ impl Engine {
                     .query_map([], |r| Ok(json!({"at": r.get::<_, i64>(0)?, "text": r.get::<_, String>(1)?})))?.collect::<Result<_, _>>()?;
                 json!(list)
             }
+            "types" => self.types()?,
+            "type_set" => { self.type_set(arg(args, "kind")?, arg(args, "ext")?, arg(args, "on")?)?; Value::Null }
             "setting" => {
                 let (key, value): (String, Value) = (arg(args, "key")?, arg(args, "value")?);
                 self.db.lock().unwrap().execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value=?2", (&key, value.to_string()))?;
